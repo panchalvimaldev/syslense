@@ -1,0 +1,11 @@
+{
+  "profiles": {
+    "SysLense.Agent (dev)": {
+      "commandName": "Project",
+      "commandLineArgs": "run",
+      "environmentVariables": {
+        "DOTNET_ENVIRONMENT": "Development"
+      }
+    }
+  }
+}

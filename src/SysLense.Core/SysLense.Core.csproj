@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Correlation, baselines, rule engine, sizing engine, report models. Pure and unit-testable:
+       no I/O hosts, no ASP.NET, no Windows-only APIs. -->
+  <PropertyGroup>
+    <RootNamespace>SysLense.Core</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\SysLense.Contracts\SysLense.Contracts.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="SysLense.Core.Tests" />
+  </ItemGroup>
+</Project>

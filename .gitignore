@@ -1,0 +1,33 @@
+## Build output
+bin/
+obj/
+artifacts/
+publish/
+*.nupkg
+TestResults/
+coverage*/
+*.trx
+
+## IDE
+.vs/
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+*.user
+*.suo
+.idea/
+
+## Local runtime data — never commit collected data or secrets
+*.db
+*.db-shm
+*.db-wal
+*.duckdb
+*.duckdb.wal
+*.parquet
+appsettings.*.local.json
+*.pfx
+*.pem
+secrets/
+
+## Fixtures are committed on purpose (anonymised), including any .db/.parquet in there
+!tests/fixtures/**

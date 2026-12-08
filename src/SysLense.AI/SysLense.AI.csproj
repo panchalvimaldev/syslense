@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Evidence packs, prompts, LLM clients (Ollama / OpenAI-compatible), response validation. -->
+  <PropertyGroup>
+    <RootNamespace>SysLense.AI</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\SysLense.Contracts\SysLense.Contracts.csproj" />
+    <ProjectReference Include="..\SysLense.Core\SysLense.Core.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Versioned prompt templates (SPEC §9.4) ship as embedded resources. -->
+    <EmbeddedResource Include="Prompts\**\*.md" Exclude="Prompts\README.md" />
+    <InternalsVisibleTo Include="SysLense.AI.Tests" />
+  </ItemGroup>
+</Project>

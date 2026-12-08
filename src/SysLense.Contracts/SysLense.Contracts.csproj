@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- DTOs shared by Agent and Server (versioned). No dependencies on other SysLense projects. -->
+  <PropertyGroup>
+    <RootNamespace>SysLense.Contracts</RootNamespace>
+  </PropertyGroup>
+</Project>
