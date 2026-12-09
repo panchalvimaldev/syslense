@@ -1,0 +1,158 @@
+@* Multi-lane timeline: server-rendered SVG plots sharing one time axis. Drag across any lane to zoom;
+   hover shows the values at that time. The only script is wwwroot/js/timeline.js (local, no CDN). *@
+@implements IAsyncDisposable
+@inject IJSRuntime JS
+
+<div class="tl">
+    @foreach (var lane in Lanes)
+    {
+        var axis = lane.Axis;
+        <section class="tl-lane">
+            <div class="tl-lane-head">
+                <span class="tl-title">@lane.Title</span>
+                @for (var i = 0; i < lane.Series.Count; i++)
+                {
+                    var s = lane.Series[i];
+                    <span class="legend c@(s.ColorIndex)"><i></i>@s.Label <b>@Readout(s, lane.Unit)</b></span>
+                }
+            </div>
+            <div class="tl-lane-body">
+                <div class="tl-gutter" aria-hidden="true">
+                    @foreach (var tick in axis.Ticks)
+                    {
+                        <span style="top: @ChartGeometry.F((1 - (tick / axis.Max)) * 100)%">@Units.Tick(tick, axis.Step, lane.Unit)</span>
+                    }
+                </div>
+                <svg class="tl-plot" viewBox="0 0 @ChartGeometry.F(ChartGeometry.Width) @LaneHeight" preserveAspectRatio="none"
+                     role="img" aria-label="@lane.Title">
+                    @foreach (var tick in axis.Ticks)
+                    {
+                        var y = ChartGeometry.F(ChartGeometry.Y(tick, axis.Max, LaneHeight));
+                        <line class="grid" x1="0" x2="@ChartGeometry.F(ChartGeometry.Width)" y1="@y" y2="@y" vector-effect="non-scaling-stroke" />
+                    }
+                    @foreach (var t in _ticks)
+                    {
+                        var x = ChartGeometry.F(Range.FractionOf(t.TimeUtc) * ChartGeometry.Width);
+                        <line class="grid" x1="@x" x2="@x" y1="0" y2="@LaneHeight" vector-effect="non-scaling-stroke" />
+                    }
+                    @foreach (var s in lane.Series)
+                    {
+                        @if (s.ShowBand)
+                        {
+                            <path class="band c@(s.ColorIndex)" d="@ChartGeometry.BandPath(s.Points, Range, Bucket, axis.Max, LaneHeight)" />
+                        }
+                        <path class="line c@(s.ColorIndex)" d="@ChartGeometry.LinePath(s.Points, Range, Bucket, axis.Max, LaneHeight)"
+                              vector-effect="non-scaling-stroke" />
+                    }
+                </svg>
+            </div>
+        </section>
+    }
+
+    <div class="tl-axis" aria-hidden="true">
+        @foreach (var t in _ticks)
+        {
+            <span style="left: @ChartGeometry.Percent(t.TimeUtc, Range)%">@t.Label</span>
+        }
+    </div>
+
+    <div class="tl-overlay" @ref="_overlay" title="Drag to zoom in">
+        <div class="tl-selection" hidden></div>
+        @if (_hover is { } f)
+        {
+            <div class="tl-crosshair" style="left: @ChartGeometry.F(f * 100)%"></div>
+            <div class="tl-hover-time" style="left: @ChartGeometry.F(f * 100)%">@HoverLabel(f)</div>
+        }
+    </div>
+</div>
+
+@code {
+    private const double LaneHeight = 110;
+
+    private ElementReference _overlay;
+    private IJSObjectReference? _module;
+    private IJSObjectReference? _handle;
+    private DotNetObjectReference<TimelineChart>? _self;
+    private IReadOnlyList<TimeTick> _ticks = [];
+    private double? _hover;
+
+    [Parameter, EditorRequired] public IReadOnlyList<ChartLane> Lanes { get; set; } = [];
+
+    [Parameter, EditorRequired] public TimeRange Range { get; set; }
+
+    [Parameter, EditorRequired] public TimeSpan Bucket { get; set; }
+
+    [Parameter] public TimeZoneInfo Zone { get; set; } = TimeZoneInfo.Utc;
+
+    [Parameter] public EventCallback<(double From, double To)> OnZoom { get; set; }
+
+    protected override void OnParametersSet()
+    {
+        _ticks = TimeTicks.Generate(Range, Zone);
+        _hover = null;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            _self = DotNetObjectReference.Create(this);
+            _module = await JS.InvokeAsync<IJSObjectReference>("import", "./js/timeline.js");
+            _handle = await _module.InvokeAsync<IJSObjectReference>("attach", _overlay, _self);
+        }
+    }
+
+    [JSInvokable]
+    public Task OnHover(double fraction)
+    {
+        _hover = fraction is < 0 or > 1 ? null : fraction;
+        return InvokeAsync(StateHasChanged);
+    }
+
+    [JSInvokable]
+    public Task OnSelect(double from, double to) => OnZoom.InvokeAsync((from, to));
+
+    private string Readout(ChartSeries s, string unit)
+    {
+        SeriesPoint? p = _hover is { } f
+            ? ChartGeometry.At(s.Points, Range.TimeAt(f), Bucket)
+            : s.Points.Count > 0 ? s.Points[^1] : null;
+        if (p is null)
+        {
+            return "–";
+        }
+
+        return Bucket > TimeSpan.FromMinutes(1) && s.ShowBand
+            ? $"{Units.Number(p.Avg, unit)} (max {Units.Number(p.Max, unit)})"
+            : Units.Number(p.Avg, unit);
+    }
+
+    private string HoverLabel(double fraction)
+    {
+        var local = TimeZoneInfo.ConvertTimeFromUtc(Range.TimeAt(fraction), Zone);
+        return local.ToString(Range.Duration > TimeSpan.FromHours(20) ? "dd MMM HH:mm" : "HH:mm:ss", CultureInfo.InvariantCulture);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        try
+        {
+            if (_handle is not null)
+            {
+                await _handle.InvokeVoidAsync("dispose");
+                await _handle.DisposeAsync();
+            }
+
+            if (_module is not null)
+            {
+                await _module.DisposeAsync();
+            }
+        }
+        catch (JSDisconnectedException)
+        {
+            // The circuit is gone; nothing to clean up in the browser.
+        }
+
+        _self?.Dispose();
+    }
+}

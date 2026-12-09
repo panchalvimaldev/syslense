@@ -1,0 +1,25 @@
+[2025-11-25 03:59:58] [INFO] [Scheduler] ExampleArchiver 2.4.1 heartbeat, 3 jobs scheduled today
+[2025-11-25 04:00:00] [INFO] [Scheduler] Job queued: Full backup of database TenantC
+[2025-11-25 04:00:01] [INFO] [Worker-1] Starting full backup of database TenantC to D:\Backups\TenantC_FULL_20251125_0400.bak
+[2025-11-25 04:47:12] [INFO] [Worker-1] Backup of database TenantC completed in 00:47:11, size 41.3 GB
+[2025-11-25 04:47:13] [INFO] [Worker-1] Compressing TenantC_FULL_20251125_0400.bak
+[2025-11-25 05:31:40] [INFO] [Worker-1] Compression completed in 44m 27s, compressed size 9.8 GB
+[2025-11-25 05:31:41] [INFO] [Uploader] Uploading TenantC_FULL_20251125_0400.7z (9.8 GB) to offsite storage
+[2025-11-25 05:31:42] [INFO] [Monitor] Resources: CPU 14%, memory 412 MB, disk free 1.2 TB
+[2025-11-25 07:15:00] [DEBUG] [Uploader] Block 4096 of 10035 sent
+[2025-11-25 08:46:05] [INFO] [Uploader] Upload completed: TenantC_FULL_20251125_0400.7z 9.8 GB in 3h 14m 23s (0.86 MB/s)
+[2025-11-25 08:46:06] [INFO] [Scheduler] Job completed: Full backup of database TenantC, total duration 4h 46m 5s
+[2025-11-25 12:00:00] [INFO] [Scheduler] Job queued: Differential backup of database TenantC
+[2025-11-25 12:00:01] [INFO] [Worker-1] Starting differential backup of database TenantC
+[2025-11-25 12:02:15] [INFO] [Worker-1] Backup of database TenantC completed in 2m 14s, size 1.1 GB
+[2025-11-25 12:02:16] [INFO] [Worker-2] Starting differential backup of database TenantB
+[2025-11-25 12:02:21] [INFO] [Worker-2] Backup of database TenantB completed in 5s, size 38 MB
+[2025-11-25 12:02:22] [INFO] [Uploader] Uploading TenantB_DIFF_20251125_1200.7z (12 MB)
+[2025-11-25 12:02:40] [ERROR] [Uploader] Upload of TenantB_DIFF_20251125_1200.7z failed: The remote server returned an error: (503) Server Unavailable.
+System.Net.WebException: The remote server returned an error: (503) Server Unavailable.
+   at System.Net.HttpWebRequest.GetResponse()
+   at ExampleArchiver.Upload.OffsiteClient.PutBlock(String name, Byte[] block)
+[2025-11-25 12:03:00] [WARN] [Uploader] Retrying upload of TenantB_DIFF_20251125_1200.7z (attempt 2 of 5)
+[2025-11-25 12:03:09] [INFO] [Uploader] Upload completed: TenantB_DIFF_20251125_1200.7z 12 MB in 9s (1.33 MB/s)
+[2025-11-25 12:03:10] [WARN] [Config] Offsite target https://backupuser:Fixture-Not-A-Secret@offsite.example.net/vault uses an inline connection string (Server=db01;User Id=svc;Password=Fixture-Pw;), notify ops@example.com
+[2025-11-25 12:03:11] [INFO] [Worker-1] Backup of database TenantA failed: BACKUP DATABASE is terminating abnormally.

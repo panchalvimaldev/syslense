@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Anonymised Windows events in the format of EventRecord.ToXml() / wevtutil qe /f:RenderedXml. -->
+<Events>
+  <Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event">
+    <System><Provider Name="EventLog"/><EventID>6008</EventID><Level>2</Level><TimeCreated SystemTime="2025-11-24T06:12:40.0000000Z"/><EventRecordID>1001</EventRecordID><Channel>System</Channel></System>
+    <EventData><Data>06:01:02</Data><Data>24/11/2025</Data></EventData>
+    <RenderingInfo Culture="en-GB"><Message>The previous system shutdown at 06:01:02 on 24/11/2025 was unexpected.</Message></RenderingInfo>
+  </Event>
+  <Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event">
+    <System><Provider Name="Microsoft-Windows-Kernel-Power"/><EventID>41</EventID><Level>1</Level><TimeCreated SystemTime="2025-11-24T06:12:38.0000000Z"/><EventRecordID>1000</EventRecordID><Channel>System</Channel></System>
+    <EventData><Data>0</Data></EventData>
+    <RenderingInfo Culture="en-GB"><Message>The system has rebooted without cleanly shutting down first.</Message></RenderingInfo>
+  </Event>
+  <Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event">
+    <System><Provider Name="User32"/><EventID>1074</EventID><Level>4</Level><TimeCreated SystemTime="2025-11-25T02:00:05.0000000Z"/><EventRecordID>1010</EventRecordID><Channel>System</Channel></System>
+    <EventData><Data>C:\Windows\system32\shutdown.exe (WEB01)</Data><Data>WEB01</Data></EventData>
+    <RenderingInfo Culture="en-GB"><Message>The process C:\Windows\system32\shutdown.exe (WEB01) has initiated the restart of computer WEB01 for the following reason: Operating System: Service pack (Planned)</Message></RenderingInfo>
+  </Event>
+  <Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event">
+    <System><Provider Name="Service Control Manager"/><EventID>7036</EventID><Level>4</Level><TimeCreated SystemTime="2025-11-25T02:00:06.0000000Z"/><EventRecordID>1011</EventRecordID><Channel>System</Channel></System>
+    <EventData><Data>Windows Update</Data><Data>stopped</Data></EventData>
+    <RenderingInfo Culture="en-GB"><Message>The Windows Update service entered the stopped state.</Message></RenderingInfo>
+  </Event>
+  <Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event">
+    <System><Provider Name="Service Control Manager"/><EventID>7031</EventID><Level>2</Level><TimeCreated SystemTime="2025-11-25T12:02:41.0000000Z"/><EventRecordID>1020</EventRecordID><Channel>System</Channel></System>
+    <EventData><Data>ExampleArchiver</Data><Data>1</Data><Data>60000</Data><Data>1</Data><Data>Restart the service</Data></EventData>
+    <RenderingInfo Culture="en-GB"><Message>The ExampleArchiver service terminated unexpectedly. It has done this 1 time(s). The following corrective action will be taken in 60000 milliseconds: Restart the service.</Message></RenderingInfo>
+  </Event>
+  <Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event">
+    <System><Provider Name="Microsoft-Windows-WAS"/><EventID>5002</EventID><Level>2</Level><TimeCreated SystemTime="2025-11-25T10:41:00.0000000Z"/><EventRecordID>1030</EventRecordID><Channel>System</Channel></System>
+    <EventData><Data>WebAppPool</Data></EventData>
+    <RenderingInfo Culture="en-GB"><Message>Application pool 'WebAppPool' is being automatically disabled due to a series of failures in the process(es) serving that application pool.</Message></RenderingInfo>
+  </Event>
+  <Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event">
+    <System><Provider Name="Microsoft-Windows-WAS"/><EventID>5186</EventID><Level>4</Level><TimeCreated SystemTime="2025-11-25T22:00:00.0000000Z"/><EventRecordID>1031</EventRecordID><Channel>System</Channel></System>
+    <EventData><Data>4120</Data><Data>WebAppPool</Data><Data>20</Data></EventData>
+    <RenderingInfo Culture="en-GB"><Message>A worker process with process id of '4120' serving application pool 'WebAppPool' was shutdown due to inactivity.</Message></RenderingInfo>
+  </Event>
+  <Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event">
+    <System><Provider Name="disk"/><EventID>153</EventID><Level>3</Level><TimeCreated SystemTime="2025-11-25T04:20:00.0000000Z"/><EventRecordID>1040</EventRecordID><Channel>System</Channel></System>
+    <EventData><Data>\Device\Harddisk1\DR1</Data><Data>0x1d8a2000</Data><Data>1</Data></EventData>
+    <RenderingInfo Culture="en-GB"><Message>The IO operation at logical block address 0x1d8a2000 for Disk 1 (PDO name: \Device\00000034) was retried.</Message></RenderingInfo>
+  </Event>
+  <Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event">
+    <System><Provider Name="Microsoft-Windows-Resource-Exhaustion-Detector"/><EventID>2004</EventID><Level>3</Level><TimeCreated SystemTime="2025-11-25T04:35:00.0000000Z"/><EventRecordID>1041</EventRecordID><Channel>System</Channel></System>
+    <EventData><Data>sqlservr.exe</Data></EventData>
+    <RenderingInfo Culture="en-GB"><Message>Windows successfully diagnosed a low virtual memory condition. The following programs consumed the most virtual memory: sqlservr.exe (2812) consumed 27917312000 bytes.</Message></RenderingInfo>
+  </Event>
+  <Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event">
+    <System><Provider Name="Application Error"/><EventID>1000</EventID><Level>2</Level><TimeCreated SystemTime="2025-11-25T10:40:58.0000000Z"/><EventRecordID>5001</EventRecordID><Channel>Application</Channel></System>
+    <EventData><Data>w3wp.exe</Data><Data>10.0.14393.0</Data><Data>57899b8a</Data><Data>KERNELBASE.dll</Data></EventData>
+    <RenderingInfo Culture="en-GB"><Message>Faulting application name: w3wp.exe, version: 10.0.14393.0, time stamp: 0x57899b8a</Message></RenderingInfo>
+  </Event>
+  <Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event">
+    <System><Provider Name=".NET Runtime"/><EventID>1026</EventID><Level>2</Level><TimeCreated SystemTime="2025-11-25T10:40:57.0000000Z"/><EventRecordID>5000</EventRecordID><Channel>Application</Channel></System>
+    <EventData><Data>Application: w3wp.exe&#xA;CoreCLR Version: 8.0.1123.42427&#xA;Description: The process was terminated due to an unhandled exception.&#xA;Exception Info: System.StackOverflowException</Data></EventData>
+    <RenderingInfo Culture="en-GB"><Message>Application: w3wp.exe
+CoreCLR Version: 8.0.1123.42427
+Description: The process was terminated due to an unhandled exception.
+Exception Info: System.StackOverflowException</Message></RenderingInfo>
+  </Event>
+  <Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event">
+    <System><Provider Name="MSSQL$SQLEXPRESS"/><EventID>17890</EventID><Level>3</Level><TimeCreated SystemTime="2025-11-25T04:36:00.0000000Z"/><EventRecordID>5010</EventRecordID><Channel>Application</Channel></System>
+    <EventData><Data>4096</Data></EventData>
+  </Event>
+  <Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event">
+    <System><Provider Name="Microsoft-Windows-WindowsUpdateClient"/><EventID>19</EventID><Level>4</Level><TimeCreated SystemTime="2025-11-25T01:58:00.0000000Z"/><EventRecordID>1009</EventRecordID><Channel>System</Channel></System>
+    <EventData><Data>2025-11 Cumulative Update for Windows Server 2016 (KB5048671)</Data></EventData>
+    <RenderingInfo Culture="en-GB"><Message>Installation Successful: Windows successfully installed the following update: 2025-11 Cumulative Update for Windows Server 2016 (KB5048671)</Message></RenderingInfo>
+  </Event>
+  <Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event">
+    <System><Provider Name="SyncWorker"/><EventID>0</EventID><Level>2</Level><TimeCreated SystemTime="2025-11-25T10:29:30.0000000Z"/><EventRecordID>5020</EventRecordID><Channel>Application</Channel></System>
+    <EventData><Data>Sync failed for user ops@example.com: Server=db01;Password=Fixture-Pw;</Data></EventData>
+    <RenderingInfo Culture="en-GB"><Message>Sync failed for user ops@example.com: Server=db01;Password=Fixture-Pw;</Message></RenderingInfo>
+  </Event>
+</Events>

@@ -8,7 +8,7 @@ internal static class AgentPaths
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "SysLense");
 
     /// <summary>Machine-level configuration written by <c>syslense-agent install</c>.</summary>
-    public static string MachineConfigFile { get; } = Path.Combine(MachineDirectory, "agent.json");
+    public static string MachineConfigFile { get; } = Contracts.LocalAgentLink.DefaultConfigFile;
 
     /// <summary>Resolves the configured data folder.</summary>
     public static string ResolveDataDirectory(AgentOptions options)

@@ -68,8 +68,7 @@ internal static partial class AgentApi
                 context.Connection.RemoteIpAddress?.ToString(),
                 context.Request.Path.Value ?? string.Empty,
                 context.Response.StatusCode,
-                context.Items.TryGetValue(ItemsCountKey, out var n) && n is int i ? i : 0,
-                context.Connection.ClientCertificate?.Thumbprint);
+                context.Items.TryGetValue(ItemsCountKey, out var n) && n is int i ? i : 0);
             try
             {
                 await store.AppendAuditAsync(entry, CancellationToken.None).ConfigureAwait(false);
@@ -81,21 +80,10 @@ internal static partial class AgentApi
         }
     }
 
-    /// <summary>Requires the API key on every request, and a pinned client certificate when configured.</summary>
+    /// <summary>Requires the API key on every request.</summary>
     private static Task AuthenticateAsync(HttpContext context, Func<Task> next)
     {
         var api = context.RequestServices.GetRequiredService<IOptionsMonitor<AgentOptions>>().CurrentValue.Api;
-
-        if (api.ClientCertificateThumbprints.Count > 0)
-        {
-            // Kestrel already rejects unknown certificates during the handshake; this is defence in depth.
-            var thumb = context.Connection.ClientCertificate?.Thumbprint;
-            if (thumb is null || !api.ClientCertificateThumbprints.Contains(thumb, StringComparer.OrdinalIgnoreCase))
-            {
-                context.Response.StatusCode = StatusCodes.Status403Forbidden;
-                return Task.CompletedTask;
-            }
-        }
 
         if (!ApiKey.Verify(context.Request.Headers[ApiKey.HeaderName], api.ApiKeySha256))
         {

@@ -193,14 +193,59 @@ internal sealed class SqliteBatchStore : IBatchStore, IDisposable
         {
             await using var conn = await OpenAsync(cancellationToken).ConfigureAwait(false);
             await ExecuteAsync(conn,
-                "INSERT INTO pull_audit(ts_utc, remote, path, status, items, client_cert) VALUES ($ts, $remote, $path, $status, $items, $cert);",
+                "INSERT INTO pull_audit(ts_utc, remote, path, status, items) VALUES ($ts, $remote, $path, $status, $items);",
                 cancellationToken,
                 ("$ts", ToUnixMs(entry.TimestampUtc)),
                 ("$remote", entry.RemoteAddress),
                 ("$path", entry.Path.Length > 256 ? entry.Path[..256] : entry.Path),
                 ("$status", entry.StatusCode),
-                ("$items", entry.Items),
-                ("$cert", entry.ClientCertificateThumbprint)).ConfigureAwait(false);
+                ("$items", entry.Items)).ConfigureAwait(false);
+        }
+        finally
+        {
+            _writeLock.Release();
+        }
+    }
+
+    public async Task<string?> GetStateAsync(string key, CancellationToken cancellationToken)
+    {
+        await EnsureInitializedAsync(cancellationToken).ConfigureAwait(false);
+        await using var conn = await OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT value FROM collector_state WHERE key = $key;";
+        cmd.Parameters.AddWithValue("$key", key);
+        return await cmd.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) as string;
+    }
+
+    public async Task CommitAsync(IReadOnlyList<PendingBatch> batches, IReadOnlyDictionary<string, string> state,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(batches);
+        ArgumentNullException.ThrowIfNull(state);
+        if (batches.Count == 0 && state.Count == 0)
+        {
+            return;
+        }
+
+        await EnsureInitializedAsync(cancellationToken).ConfigureAwait(false);
+        await _writeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await using var conn = await OpenAsync(cancellationToken).ConfigureAwait(false);
+            await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+            foreach (var b in batches)
+            {
+                await ExecuteAsync(conn, "INSERT INTO batches(kind, created_utc, payload) VALUES ($kind, $created, $payload);",
+                    cancellationToken, ("$kind", b.Kind), ("$created", ToUnixMs(b.CreatedUtc)), ("$payload", b.PayloadJson)).ConfigureAwait(false);
+            }
+
+            foreach (var (key, value) in state)
+            {
+                await ExecuteAsync(conn, "INSERT INTO collector_state(key, value) VALUES ($key, $value) ON CONFLICT(key) DO UPDATE SET value = excluded.value;",
+                    cancellationToken, ("$key", key), ("$value", value)).ConfigureAwait(false);
+            }
+
+            await tx.CommitAsync(cancellationToken).ConfigureAwait(false);
         }
         finally
         {
@@ -259,11 +304,11 @@ internal sealed class SqliteBatchStore : IBatchStore, IDisposable
                     remote      TEXT,
                     path        TEXT    NOT NULL,
                     status      INTEGER NOT NULL,
-                    items       INTEGER NOT NULL,
-                    client_cert TEXT
+                    items       INTEGER NOT NULL
                 );
                 CREATE INDEX IF NOT EXISTS ix_pull_audit_ts ON pull_audit(ts_utc);
                 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS collector_state (key TEXT PRIMARY KEY, value TEXT NOT NULL);
                 """, cancellationToken).ConfigureAwait(false);
             await ExecuteAsync(conn, "INSERT OR IGNORE INTO meta(key, value) VALUES ('schema_version', $v);",
                 cancellationToken, ("$v", SchemaVersion.ToString(CultureInfo.InvariantCulture))).ConfigureAwait(false);

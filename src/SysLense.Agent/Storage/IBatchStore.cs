@@ -33,8 +33,7 @@ internal sealed record PullAuditEntry(
     string? RemoteAddress,
     string Path,
     int StatusCode,
-    int Items,
-    string? ClientCertificateThumbprint);
+    int Items);
 
 /// <summary>The Agent's local buffer of batches (SPEC §5.7).</summary>
 internal interface IBatchStore
@@ -49,7 +48,19 @@ internal interface IBatchStore
     Task<PruneResult> PruneAsync(DateTime nowUtc, CancellationToken cancellationToken);
 
     Task AppendAuditAsync(PullAuditEntry entry, CancellationToken cancellationToken);
+
+    /// <summary>Reads a collector state value (e.g. a log tail position); null if never written.</summary>
+    Task<string?> GetStateAsync(string key, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Appends <paramref name="batches"/> and writes <paramref name="state"/> in one transaction, so a collector's
+    /// position advances exactly when the data read up to it is buffered (no loss, no duplicates on restart).
+    /// </summary>
+    Task CommitAsync(IReadOnlyList<PendingBatch> batches, IReadOnlyDictionary<string, string> state, CancellationToken cancellationToken);
 }
+
+/// <summary>A batch waiting to be appended by <see cref="IBatchStore.CommitAsync"/>.</summary>
+internal sealed record PendingBatch(string Kind, DateTime CreatedUtc, string PayloadJson);
 
 internal static class BatchStoreExtensions
 {

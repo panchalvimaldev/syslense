@@ -26,5 +26,9 @@
           Exclude="$(MSBuildThisFileDirectory)fixtures\**\.gitkeep"
           Link="fixtures\%(RecursiveDir)%(Filename)%(Extension)"
           CopyToOutputDirectory="PreserveNewest" />
+    <!-- Illustrative configuration examples, tested so the documentation stays correct. -->
+    <None Include="$(MSBuildThisFileDirectory)..\docs\examples\*.json"
+          Link="examples\%(Filename)%(Extension)"
+          CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

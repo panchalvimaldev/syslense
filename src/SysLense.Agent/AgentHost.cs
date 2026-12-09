@@ -4,6 +4,7 @@ using Microsoft.Extensions.Options;
 using SysLense.Agent.Api;
 using SysLense.Agent.Collectors;
 using SysLense.Agent.Configuration;
+using SysLense.Agent.Sql;
 using SysLense.Agent.Storage;
 using SysLense.Agent.Windows;
 
@@ -76,6 +77,20 @@ internal static partial class AgentHost
         services.AddSingleton<Collector, NetworkCollector>();
         services.AddSingleton<Collector, ProcessesCollector>();
         services.AddSingleton<Collector, DiskSpaceCollector>();
+        services.AddSingleton<Collector, IisCollector>();
+
+        services.AddSingleton<ISqlDiscovery, RegistrySqlDiscovery>();
+        services.AddSingleton<ISqlReader, SqlReader>();
+        services.AddSingleton<SqlInstanceRegistry>();
+        services.AddSingleton<Collector, SqlActivityCollector>();
+        services.AddSingleton<Collector, SqlInventoryCollector>();
+        services.AddSingleton<Collector, SqlIndexCollector>();
+
+        services.AddSingleton<IEventLogSource, WindowsEventLogSource>();
+        services.AddSingleton<Collector, EventLogCollector>();
+        services.AddSingleton<Collector, AppLogCollector>();
+        services.AddSingleton<IScheduledTaskSource, TaskSchedulerSource>();
+        services.AddSingleton<Collector, ScheduledTasksCollector>();
 
         services.AddHostedService<CollectorRunner>();
         services.AddHostedService<StorageMaintenanceService>();

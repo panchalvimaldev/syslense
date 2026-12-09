@@ -28,6 +28,6 @@ thresholds and fixture-based unit tests. This file is kept in sync with the code
 | SYS-DSK-001 | System | Disk latency spikes with attribution | planned (Phase 7) |
 | SYS-DSK-002 | System | Volume free-space trend and days-to-full | planned (Phase 7) |
 | SYS-OS-001 | System | OS / SQL Server end of support approaching | planned (Phase 7) |
-| IIS-CFG-001 | IIS | Useful IIS log fields missing | planned (Phase 7) |
-| SQL-CFG-001 | SQL config | Query Store off on user databases | planned (Phase 7) |
+| IIS-CFG-001 | IIS | Useful IIS log fields missing | detection and fix shown since Phase 3; finding in Phase 7 |
+| SQL-CFG-001 | SQL config | Query Store off on user databases | detection and fix shown since Phase 4; finding in Phase 7 |
 | NET-001 | Network | Monthly transfer, peak Mbps, web vs non-web split | planned (Phase 7) |

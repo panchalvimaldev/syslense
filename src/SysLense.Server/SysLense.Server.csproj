@@ -1,5 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
-  <!-- Analysis host: ingest, DuckDB store, Blazor UI, reports, MCP server. Thin: logic lives in Core/AI. -->
+  <!-- Analysis host: ingest, DuckDB store, Blazor UI, reports, MCP server. Thin: analysis logic lives in Core/AI. -->
   <PropertyGroup>
     <RootNamespace>SysLense.Server</RootNamespace>
     <AssemblyName>syslense-server</AssemblyName>
@@ -9,5 +9,16 @@
     <ProjectReference Include="..\SysLense.Contracts\SysLense.Contracts.csproj" />
     <ProjectReference Include="..\SysLense.Core\SysLense.Core.csproj" />
     <ProjectReference Include="..\SysLense.AI\SysLense.AI.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="DuckDB.NET.Data.Full" />
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" />
+    <PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="SysLense.Server.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <Content Update="appsettings.Development.json" CopyToPublishDirectory="Never" />
   </ItemGroup>
 </Project>

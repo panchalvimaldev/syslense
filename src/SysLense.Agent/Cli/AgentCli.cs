@@ -1,10 +1,10 @@
 using System.Globalization;
-using System.Net;
 using System.Security.Cryptography.X509Certificates;
 using System.ServiceProcess;
 using Microsoft.Extensions.Configuration;
 using SysLense.Agent.Api;
 using SysLense.Agent.Configuration;
+using SysLense.Agent.Sql;
 using SysLense.Agent.Storage;
 using SysLense.Agent.Windows;
 
@@ -32,6 +32,14 @@ internal static class AgentCli
                 "uninstall" => Uninstall(cmd, Console.Out),
                 "status" => Status(Console.Out),
                 "api-key" => RotateApiKey(Console.Out),
+                "sql-setup" => SqlCli.Setup(cmd, Console.Out),
+                "sql-add" => RequireElevation(Console.Out) ? SqlCli.Add(cmd, AgentPaths.MachineConfigFile, Console.In, Console.Out) : 5,
+                "sql-remove" => RequireElevation(Console.Out) ? SqlCli.Remove(cmd, AgentPaths.MachineConfigFile, Console.Out) : 5,
+                "sql-list" => SqlCli.List(SqlCli.LoadOptions(AgentPaths.MachineConfigFile), new RegistrySqlDiscovery(), Console.Out),
+                "sql-test" => await SqlTestAsync(cmd).ConfigureAwait(false),
+                "applog-test" => AppLogCli.Test(cmd, SqlCli.LoadOptions(AgentPaths.MachineConfigFile), Console.Out),
+                "applog-add" => RequireElevation(Console.Out) ? AppLogCli.Add(cmd, AgentPaths.MachineConfigFile, Console.In, Console.Out) : 5,
+                "applog-remove" => RequireElevation(Console.Out) ? AppLogCli.Remove(cmd, AgentPaths.MachineConfigFile, Console.Out) : 5,
                 _ => Help(Console.Out),
             };
         }
@@ -40,6 +48,13 @@ internal static class AgentCli
             await Console.Error.WriteLineAsync($"{cmd.Name} failed: {ex.Message}").ConfigureAwait(false);
             return 1;
         }
+    }
+
+    private static Task<int> SqlTestAsync(ParsedCommand cmd)
+    {
+        var options = SqlCli.LoadOptions(AgentPaths.MachineConfigFile);
+        return SqlCli.TestAsync(cmd, options, new RegistrySqlDiscovery(), new SqlReader(Microsoft.Extensions.Options.Options.Create(options)),
+            Console.Out, CancellationToken.None);
     }
 
     private static int Help(TextWriter output)
@@ -66,25 +81,12 @@ internal static class AgentCli
             return 5;
         }
 
-        if (!Cidr.TryParse(cmd.Get("server-subnet"), out var subnet, out var subnetError))
-        {
-            output.WriteLine($"--server-subnet: {subnetError}");
-            return 2;
-        }
-
         var root = AgentConfigFile.Load(AgentPaths.MachineConfigFile);
-        var port = 7444;
+        var port = Contracts.LocalAgentLink.DefaultPort;
         if (cmd.Get("port") is { } portText
             && (!int.TryParse(portText, NumberStyles.None, CultureInfo.InvariantCulture, out port) || port is < 1 or > 65535))
         {
             output.WriteLine("--port must be between 1 and 65535.");
-            return 2;
-        }
-
-        var bind = cmd.Get("bind") ?? AgentConfigFile.GetString(root, "Api", "BindAddress") ?? "0.0.0.0";
-        if (!IPAddress.TryParse(bind, out _))
-        {
-            output.WriteLine("--bind must be an IP address.");
             return 2;
         }
 
@@ -99,25 +101,24 @@ internal static class AgentCli
         {
             using var cert = AgentCertificate.CreateInMachineStore();
             thumbprint = cert.Thumbprint;
-            output.WriteLine($"  Certificate:   created {thumbprint} in LocalMachine\\My (pin this on the server)");
+            output.WriteLine($"  Certificate:   created {thumbprint} in LocalMachine\\My");
         }
         else
         {
             output.WriteLine($"  Certificate:   reusing {thumbprint}");
         }
 
-        string? newKey = null;
-        if (cmd.Has("new-api-key") || string.IsNullOrEmpty(AgentConfigFile.GetString(root, "Api", "ApiKeySha256")))
+        if (cmd.Has("new-api-key") || string.IsNullOrEmpty(AgentConfigFile.GetString(root, "Api", "ApiKeySha256"))
+            || string.IsNullOrEmpty(AgentConfigFile.GetString(root, "Api", Contracts.LocalAgentLink.ProtectedKeySetting)))
         {
-            newKey = ApiKey.Generate();
-            AgentConfigFile.Set(root, "Api", "ApiKeySha256", ApiKey.Hash(newKey));
+            SetNewKey(root);
+            output.WriteLine("  API key:       created (stored for the SysLense App on this server; never shown)");
         }
 
         AgentConfigFile.Set(root, "Api", "Enabled", true);
         AgentConfigFile.Set(root, "Api", "Port", port);
-        AgentConfigFile.Set(root, "Api", "BindAddress", bind);
+        AgentConfigFile.Set(root, "Api", "BindAddress", "127.0.0.1");
         AgentConfigFile.Set(root, "Api", "CertificateThumbprint", thumbprint);
-        AgentConfigFile.Set(root, "Install", "ServerSubnet", subnet!.ToString());
         AgentConfigFile.Save(AgentPaths.MachineConfigFile, root);
         output.WriteLine($"  Config:        {AgentPaths.MachineConfigFile}");
 
@@ -132,23 +133,23 @@ internal static class AgentCli
         }
 
         RunChecked(SystemCommands.DescribeService(), output);
+        RunChecked(SystemCommands.ServiceSidUnrestricted(), output);
         RunChecked(SystemCommands.ServiceRecovery(), output);
-        RunTolerant(SystemCommands.DeleteFirewallRule(), output);
-        RunChecked(SystemCommands.AddFirewallRule(exe, port, subnet), output);
-        output.WriteLine($"  Firewall:      TCP {port} inbound from {subnet} only (rule {SystemCommands.FirewallRuleName})");
         RunChecked(SystemCommands.StartService(), output);
         output.WriteLine($"  Service:       {AgentInfo.ServiceName} started (LocalSystem, delayed auto-start)");
-
+        output.WriteLine($"  API:           https://127.0.0.1:{port}{Contracts.ContractVersion.ApiPrefix} (this server only)");
+        output.WriteLine($"  SQL Server:    the agent connects as {SqlSetupScript.ServiceLogin}; create that login with 'syslense-agent sql-setup'");
         output.WriteLine();
-        output.WriteLine($"Agent URL:   https://{Environment.MachineName}:{port}{Contracts.ContractVersion.ApiPrefix}");
-        output.WriteLine($"Thumbprint:  {thumbprint}");
-        if (newKey is not null)
-        {
-            output.WriteLine($"API key:     {newKey}");
-            output.WriteLine("             Store it in the SysLense server now; it is not saved on this machine and cannot be shown again.");
-        }
-
+        output.WriteLine("The SysLense App on this server connects to the agent automatically.");
         return 0;
+    }
+
+    /// <summary>Stores a new API key: its hash for the Agent, and a DPAPI-protected copy for the App (SPEC §2).</summary>
+    internal static void SetNewKey(System.Text.Json.Nodes.JsonObject root)
+    {
+        var key = ApiKey.Generate();
+        AgentConfigFile.Set(root, "Api", "ApiKeySha256", ApiKey.Hash(key));
+        AgentConfigFile.Set(root, "Api", Contracts.LocalAgentLink.ProtectedKeySetting, ApiKey.ProtectForLocalApp(key));
     }
 
     private static int Uninstall(ParsedCommand cmd, TextWriter output)
@@ -165,9 +166,6 @@ internal static class AgentCli
             RunChecked(SystemCommands.DeleteService(), output);
             output.WriteLine($"Service {AgentInfo.ServiceName} removed.");
         }
-
-        RunTolerant(SystemCommands.DeleteFirewallRule(), output);
-        output.WriteLine($"Firewall rule {SystemCommands.FirewallRuleName} removed.");
 
         if (cmd.Has("purge"))
         {
@@ -199,11 +197,10 @@ internal static class AgentCli
         }
 
         var root = AgentConfigFile.Load(AgentPaths.MachineConfigFile);
-        var key = ApiKey.Generate();
-        AgentConfigFile.Set(root, "Api", "ApiKeySha256", ApiKey.Hash(key));
+        SetNewKey(root);
         AgentConfigFile.Save(AgentPaths.MachineConfigFile, root);
-        output.WriteLine($"New API key: {key}");
-        output.WriteLine("The previous key no longer works. The running service picks up the change automatically.");
+        output.WriteLine("API key replaced. The previous key no longer works; the running agent and the SysLense App on this server");
+        output.WriteLine("pick up the new one automatically.");
         return 0;
     }
 
@@ -220,8 +217,8 @@ internal static class AgentCli
         var options = config.GetSection(AgentOptions.SectionName).Get<AgentOptions>() ?? new AgentOptions();
         output.WriteLine($"  API:           {(options.Api.Enabled ? $"https://{options.Api.BindAddress}:{options.Api.Port}" : "disabled")}");
         output.WriteLine($"  Certificate:   {options.Api.CertificateThumbprint ?? "(not configured)"}");
-        output.WriteLine($"  API key:       {(string.IsNullOrEmpty(options.Api.ApiKeySha256) ? "NOT configured (all requests refused)" : "configured")}");
-        output.WriteLine($"  Remote subnet: {config["SysLense:Install:ServerSubnet"] ?? "(unknown)"}");
+        output.WriteLine($"  API key:       {(string.IsNullOrEmpty(options.Api.ApiKeySha256) ? "NOT configured (all requests refused)" : "configured")}" +
+                         $"{(string.IsNullOrEmpty(options.Api.LocalApiKeyProtected) ? "; not stored for the App (run 'syslense-agent install')" : "; stored for the App")}");
 
         var db = AgentPaths.DatabaseFile(AgentPaths.ResolveDataDirectory(options));
         output.WriteLine($"  Buffer:        {db}");

@@ -211,16 +211,6 @@ public sealed class AgentApiTests : IAsyncDisposable
     }
 
     [Fact]
-    public async Task ClientCertificateRequired_WhenThumbprintsConfigured()
-    {
-        var client = await StartAsync(o => o.Api.ClientCertificateThumbprints.Add(new string('A', 40)));
-
-        using var res = await client.SendAsync(Get("/v1/health"), _ct);
-
-        res.StatusCode.Should().Be(HttpStatusCode.Forbidden);
-    }
-
-    [Fact]
     public async Task Pulls_AreAudited_IncludingFailures()
     {
         var client = await StartAsync();

@@ -80,4 +80,26 @@ internal static partial class NativeMethods
     [LibraryImport("ntdll.dll")]
     internal static partial int NtQueryInformationProcess(SafeProcessHandle processHandle, int processInformationClass,
         nint processInformation, int processInformationLength, out int returnLength);
+
+    // ---- IP Helper ---------------------------------------------------------------------------------------
+    // MIB_IF_TABLE2 is { ULONG NumEntries; MIB_IF_ROW2 Table[]; } with the rows 8-byte aligned.
+    internal const int MibIfTable2RowsOffset = 8;
+
+    /// <summary>sizeof(MIB_IF_ROW2).</summary>
+    internal const int MibIfRow2Size = 1352;
+
+    /// <summary>MIB_IF_ROW2.InterfaceGuid (after the 8-byte LUID and 4-byte index).</summary>
+    internal const int MibIfRow2GuidOffset = 12;
+
+    /// <summary>MIB_IF_ROW2.InterfaceAndOperStatusFlags: a BOOLEAN bit field after AccessType/DirectionType.</summary>
+    internal const int MibIfRow2FlagsOffset = 1152;
+
+    /// <summary>FilterInterface bit: an NDIS filter layer (e.g. "Wi-Fi-QoS Packet Scheduler-0000") stacked on an adapter.</summary>
+    internal const byte IfFlagFilterInterface = 0x02;
+
+    [LibraryImport("iphlpapi.dll")]
+    internal static partial uint GetIfTable2(out nint table);
+
+    [LibraryImport("iphlpapi.dll")]
+    internal static partial void FreeMibTable(nint memory);
 }

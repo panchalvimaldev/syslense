@@ -110,8 +110,8 @@ public sealed class SqliteBatchStoreTests : IDisposable
     {
         using var store = NewStore();
         await store.AppendAsync("a", Now, "{}", _ct);
-        await store.AppendAuditAsync(new PullAuditEntry(Now.AddMinutes(-5), "10.0.0.2", "/v1/batches", 200, 1, null), _ct);
-        await store.AppendAuditAsync(new PullAuditEntry(Now, "10.0.0.9", "/v1/batches", 401, 0, null), _ct);
+        await store.AppendAuditAsync(new PullAuditEntry(Now.AddMinutes(-5), "127.0.0.1", "/v1/batches", 200, 1), _ct);
+        await store.AppendAuditAsync(new PullAuditEntry(Now, "127.0.0.1", "/v1/batches", 401, 0), _ct);
 
         var stats = await store.GetStatsAsync(_ct);
 
@@ -142,5 +142,22 @@ public sealed class SqliteBatchStoreTests : IDisposable
 
         using var reopened = NewStore();
         (await reopened.GetStatsAsync(_ct)).BatchCount.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task Commit_WritesBatchesAndState_Together()
+    {
+        using (var store = NewStore())
+        {
+            (await store.GetStateAsync("k", _ct)).Should().BeNull();
+            await store.CommitAsync([new PendingBatch("iis.requests", Now, "{}"), new PendingBatch("iis.samples", Now, "{}")],
+                new Dictionary<string, string> { ["k"] = "v1" }, _ct);
+            await store.CommitAsync([], new Dictionary<string, string> { ["k"] = "v2", ["other"] = "x" }, _ct);
+        }
+
+        using var reopened = NewStore();
+        (await reopened.GetStateAsync("k", _ct)).Should().Be("v2", "state survives a restart and is upserted");
+        (await reopened.GetStateAsync("other", _ct)).Should().Be("x");
+        (await reopened.ReadAsync(0, null, 10, _ct)).Items.Select(i => i.Kind).Should().Equal("iis.requests", "iis.samples");
     }
 }

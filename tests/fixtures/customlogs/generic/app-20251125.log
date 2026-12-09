@@ -1,0 +1,11 @@
+   at a stack frame left over from the previous file
+[2025-11-25 10:29:01] [INFO] Request started GET /Report/GetReportDetail
+[2025-11-25 10:29:03.512] [WARN] Slow query detected (5234 ms) for report.viewer@example.org
+[2025-11-25 10:30:12,004] [ERROR] Unhandled exception processing request
+System.InvalidOperationException: Sequence contains no elements
+   at System.Linq.ThrowHelper.ThrowNoElementsException()
+   at SampleApp.Web.Controllers.ReportController.GetReportDetail(Int32 id)
+
+[2025-11-25 10:31:00] [DEBUG] Cache refreshed
+[2025-11-25 10:31:05] [FATAL] Worker crashed, restarting
+[2025-11-25 10:31:06] [NOTICE] Worker restarted

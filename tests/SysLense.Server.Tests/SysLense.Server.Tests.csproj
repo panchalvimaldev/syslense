@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <!-- Synchronous file access in test arrange/assert steps is fine. -->
+    <NoWarn>$(NoWarn);CA1849</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- The Server uses DPAPI and runs the real Agent API in end-to-end tests: Windows only. -->
+    <AssemblyAttribute Include="System.Runtime.Versioning.SupportedOSPlatformAttribute">
+      <_Parameter1>windows</_Parameter1>
+    </AssemblyAttribute>
+  </ItemGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="Microsoft.AspNetCore.TestHost" />
+    <!-- Managed SqlClient networking only, as in the Agent (D-052). -->
+    <PackageReference Include="Microsoft.Data.SqlClient.SNI.runtime" ExcludeAssets="all" />
+  </ItemGroup>
+  <ItemGroup>
+    <RuntimeHostConfigurationOption Include="Switch.Microsoft.Data.SqlClient.UseManagedNetworkingOnWindows" Value="true" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\SysLense.Server\SysLense.Server.csproj" />
+    <ProjectReference Include="..\..\src\SysLense.Agent\SysLense.Agent.csproj" />
+  </ItemGroup>
+  <!-- The Server and the Agent both publish appsettings.json; the Server host is the one under test here. -->
+  <Target Name="UseServerAppSettings" AfterTargets="Build">
+    <Copy SourceFiles="$(MSBuildThisFileDirectory)../../src/SysLense.Server/appsettings.json" DestinationFolder="$(OutDir)" />
+  </Target>
+</Project>

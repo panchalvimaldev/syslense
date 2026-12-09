@@ -1,0 +1,32 @@
+@* 24-hour trend: average line over a min–max band, with current value and peak. *@
+
+<div class="spark">
+    <div class="spark-head">
+        <span class="spark-label">@Data.Label</span>
+        <span class="spark-value">@(Data.Current is { } c ? Units.Number(c, Data.Unit) : "–")</span>
+    </div>
+    @if (Data.Points.Count == 0)
+    {
+        <div class="spark-empty">No data yet</div>
+    }
+    else
+    {
+        var axis = AxisScale.Nice(Data.Peak ?? 0, 2, Data.FloorMax);
+        <svg class="spark-svg" viewBox="0 0 @ChartGeometry.F(ChartGeometry.Width) @Height" preserveAspectRatio="none"
+             role="img" aria-label="@($"{Data.Label}, last 24 hours, peak {Units.Number(Data.Peak ?? 0, Data.Unit)}")">
+            <path class="band c0" d="@ChartGeometry.BandPath(Data.Points, Range, Bucket, axis.Max, Height)" />
+            <path class="line c0" d="@ChartGeometry.LinePath(Data.Points, Range, Bucket, axis.Max, Height)" vector-effect="non-scaling-stroke" />
+        </svg>
+        <div class="spark-foot">24 h peak @Units.Number(Data.Peak ?? 0, Data.Unit)</div>
+    }
+</div>
+
+@code {
+    private const double Height = 40;
+
+    [Parameter, EditorRequired] public SparklineData Data { get; set; } = default!;
+
+    [Parameter, EditorRequired] public TimeRange Range { get; set; }
+
+    [Parameter] public TimeSpan Bucket { get; set; } = TimeSpan.FromMinutes(15);
+}

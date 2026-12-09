@@ -1,9 +1,10 @@
 using System.Security.Cryptography;
 using System.Text;
+using SysLense.Contracts;
 
 namespace SysLense.Agent.Api;
 
-/// <summary>API key generation and constant-time verification against the stored SHA-256 hash.</summary>
+/// <summary>API key generation, constant-time verification against the stored SHA-256 hash, and the copy for the App.</summary>
 internal static class ApiKey
 {
     public const string HeaderName = "X-Api-Key";
@@ -14,6 +15,14 @@ internal static class ApiKey
     /// <summary>Lower-case hex SHA-256 of the key's UTF-8 bytes.</summary>
     public static string Hash(string key) =>
         Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(key)));
+
+    /// <summary>
+    /// The key protected with DPAPI (LocalMachine) for the App on this server (<see cref="LocalAgentLink"/>). Only
+    /// processes that can read the Administrators/SYSTEM-only agent.json can use it.
+    /// </summary>
+    public static string ProtectForLocalApp(string key) =>
+        Convert.ToBase64String(ProtectedData.Protect(Encoding.UTF8.GetBytes(key), Encoding.UTF8.GetBytes(LocalAgentLink.SecretEntropy),
+            DataProtectionScope.LocalMachine));
 
     /// <summary>True if <paramref name="presented"/> hashes to <paramref name="expectedSha256Hex"/>. False if either is missing.</summary>
     public static bool Verify(string? presented, string? expectedSha256Hex)

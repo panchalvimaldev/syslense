@@ -1,0 +1,6 @@
+#Software: Microsoft Internet Information Services 10.0
+#Version: 1.0
+#Date: 2025-11-26 00:00:05
+#Fields: date time s-ip cs-method cs-uri-stem cs-uri-query s-port cs-username c-ip cs(User-Agent) cs(Referer) cs-host sc-status sc-substatus sc-win32-status sc-bytes cs-bytes time-taken X-Forwarded-For
+2025-11-26 00:00:05 10.0.0.5 GET /home/index - 443 - 10.0.0.1 Mozilla/5.0 - app.example.org 200 0 0 15000 300 40 192.0.2.44
+2025-11-26 00:00:07 10.0.0.5 GET /itemsyncv3 - 443 - 203.0.113.20 Sync/2.1 - app.example.org 200 0 0 6000 498 610 -

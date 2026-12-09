@@ -112,9 +112,9 @@ SPEC §5.7 targets.
 - The key is sent in the `X-Api-Key` header. The Agent stores only its SHA-256 (hex) and compares in constant
   time.
 - With no key configured, every request is refused (fail closed).
-- The key is 256 random bits, base64url-encoded. It is printed once at install and by `api-key`.
-- Optional mTLS uses a thumbprint allow-list. Kestrel requires the client certificate during the handshake, and
-  the middleware checks it again.
+- The key is 256 random bits, base64url-encoded. Since Phase 5.1 it is never printed (D-076).
+- (Removed in Phase 5.1, D-078.) Optional mTLS used a thumbprint allow-list. Kestrel required the client
+  certificate during the handshake, and the middleware checked it again.
 - Rate limiting is a fixed window per remote IP (default 120/min).
 - Every request after rate limiting is audited to the `pull_audit` table, including 401/403 responses.
 - Because the stored value is a hash, it is not a secret that needs DPAPI. DPAPI will be used on the Server side
@@ -140,7 +140,7 @@ The spec does not set an Agent port. The Server UI uses 7443 (SPEC §13), so the
   Moving to a virtual account (`NT SERVICE\SysLenseAgent`) with Performance Monitor Users / Event Log Readers is
   a Phase 11 hardening item.
 
-**D-023 — Firewall rule.** Phase 1.
+**D-023 — Firewall rule.** Phase 1. *Superseded by D-077 (Phase 5.1): no firewall rule; the API is loopback-only.*
 - `netsh` is run without a shell. The rule name `SysLense-Agent-API` contains no spaces.
 - The `--server-subnet` value is strictly validated. `/0`, IPv4 shorthand, scope ids and any extra tokens are
   rejected, so they cannot reach the netsh command line.
@@ -182,3 +182,453 @@ The native SQLite engine bundled by SQLitePCLRaw is in the public domain, which 
 MIT/Apache/BSD list. Public domain places no conditions at all, so it is at least as permissive as those
 licences, and SQLite is the engine behind `Microsoft.Data.Sqlite`, which SPEC §3 names explicitly. It is recorded
 in THIRD-PARTY-NOTICES.md. The SQLitePCLRaw wrappers are Apache-2.0.
+
+**D-030 — DuckDB layout and access.** Phase 2.
+- **One file per installation.** It lives at `<data>\syslense.duckdb`, using DuckDB.NET 1.5.6.1 (MIT).
+- **Connections.** One root connection stays open for the life of the process and keeps the database instance
+  alive. Each operation opens its own connection to the same file, which DuckDB.NET shares in-process.
+  `Duplicate()` was the first plan, but it only works for in-memory databases.
+- **Writes.** Writes are serialised by a semaphore, because DuckDB has a single writer.
+- **Ingest.** Each pulled page is one transaction: appenders for the rows, then the cursor update. A test confirms
+  that appender rows roll back with the transaction.
+- **Schema.** A `schema_info` table holds the schema version for future migrations.
+- **Metrics table.** It is long-format (agent, metric, instance, minute, avg, min, max, samples, sum), so new
+  metrics need no schema change. A null instance is stored as `''`.
+- **One process only.** DuckDB allows one writing process. The CLI therefore never opens the database; it only
+  edits `server.json`.
+
+**D-031 — Agents are configured in `<data>\server.json`.** Phase 2. *Superseded by D-076 (Phase 5.1): the App
+finds the local Agent by itself; `server.json` is optional and only holds the user's own settings.*
+- The CLI manages the file; it is not stored in the database. It is a configuration source added after the
+  appsettings files, with `reloadOnChange`.
+- That makes agent changes work while the server runs. It also follows the same pattern as the agent's
+  `agent.json` (D-025), and keeps configuration editable even when the server is stopped or the database is
+  locked.
+- Collected data is keyed by a generated agent id (a GUID), not by name, so renaming an agent keeps its history.
+- Removing an agent keeps its data until retention removes it.
+- SPEC §11 Settings → agents (in the UI) comes with UI authentication, see D-034.
+
+**D-032 — API keys are DPAPI-protected and never passed as arguments.** Phase 2. *Partly superseded by D-076 (Phase 5.1): the key is no longer typed in; the Agent stores the DPAPI copy itself. Storage scope and entropy are unchanged.*
+- **Storage.** Keys are stored with `ProtectedData` (scope LocalMachine, entropy `SysLense.Server.Secrets.v1`).
+  Any process on the machine that can read the file can decrypt them. Two things protect the file:
+  - The default data folder is created with an Administrators + SYSTEM ACL when the server is first run elevated.
+  - LocalMachine scope means the service account and an elevated admin CLI can both decrypt.
+- **Input.** `agent add` and `agent set-key` read the key from redirected standard input, or from a no-echo
+  prompt. Any `--api-key` or `--key` argument is refused, because command lines end up in shell history and process
+  lists.
+- **Other machines.** A copied `server.json` cannot be decrypted on another machine. The pull then fails with "set
+  it again with agent set-key".
+
+**D-033 — Pull semantics.** Phase 2.
+- **Order.** Health first, then pages from the stored cursor. Items at or below the cursor are skipped, so a retry
+  after a lost response never duplicates rows.
+- **Gaps.** A gap is recorded when the agent's oldest available cursor is above cursor + 1, meaning data was pruned
+  before it was pulled. On the very first pull this is recorded as an "initial backfill" event instead.
+- **Agent reset.** When the agent's latest cursor is below the stored cursor, the agent buffer was recreated
+  (reinstall or purge). The cursor resets to 0 and an `agent_reset` event is recorded.
+- **Connection states.** Online means a success within 2.5 intervals; stale means within 10; offline is anything
+  older. Unreachable means the last attempt failed after the last success.
+- **Retries.** Back-off is interval × 2^(n−1), capped at 15 min, but never below the interval itself.
+
+**D-034 — The UI is loopback-only until it has authentication.** Phase 2.
+- **Why.** SPEC §12 requires authenticated access to collected data, and Phase 2 has no user model. Binding to a
+  non-loopback address is therefore a configuration error unless `SysLense:Ui:AllowRemote=true` is set.
+- **Using AllowRemote.** It is meant only behind the customer's own access control, such as a reverse proxy with
+  authentication. It also needs `AllowedHosts` to include the host name used.
+- **Further protection:**
+  - `AllowedHosts` defaults to `localhost;127.0.0.1;[::1]`, which defeats DNS rebinding.
+  - Strict CSP (`default-src 'self'`, `frame-ancestors 'none'`). Blazor's own frame-ancestors header is disabled
+    to avoid a second CSP header.
+  - HSTS outside Development.
+- **UI certificate.** If `Ui:CertificateThumbprint` is not set, a self-signed ECDSA certificate (`localhost`,
+  machine name, 127.0.0.1, ::1; 2 years) is generated and stored as a DPAPI-protected PFX. Browsers warn about it
+  until it is trusted or replaced. It is renewed automatically within 14 days of expiry.
+- **Later.** UI authentication (Windows auth is the likely default) is planned for Phase 11 hardening, or earlier if
+  remote access is needed.
+
+**D-035 — Custom SVG charts, no chart library.** Phase 2.
+- **Rendering.** Charts are server-rendered SVG in Blazor components. Plots use a 1000-unit-wide viewBox with
+  `preserveAspectRatio="none"` and non-scaling strokes. Axis labels are HTML positioned in percent.
+- **Interaction.** Drag-to-zoom and hover go through one ~80-line local ES module (`wwwroot/js/timeline.js`) that
+  calls back into .NET.
+- **Why not a library.** A chart library would mean JS licence review, a bigger attack surface, and a CDN
+  temptation. Our needs are small: lines, bands, gaps and crosshairs.
+- **Data volume.** Series are bucketed in DuckDB to at most 480 points per chart (`BucketPolicy`, 1 min to 1 day).
+  Each bucket is the average of minute averages, the minimum of minima and the maximum of maxima, so peaks survive
+  zooming out.
+- **Time zones.** Times are shown in the agent's time zone by default (from its health / host snapshot), with a UTC
+  toggle. Ticks align to round local times, including half-hour offsets and DST.
+
+**D-036 — What the Phase 2 lanes show.** Phase 2.
+- **CPU:** total, plus the busiest core.
+- **Memory:** used = (RAM − available) as % of RAM, and committed bytes as % of RAM. Commit can exceed 100%, which
+  signals page-file pressure. If no host snapshot exists yet, the Overview shows free GB.
+- **Disk latency:** `_Total` read and write (ms).
+- **Network:** in and out summed across adapters, in decimal Mbps (bytes × 8 / 10⁶).
+- **Not yet:** PLE, requests/sec and p95 time-taken (SPEC §11) need the IIS and SQL collectors (Phases 3–4). Event
+  markers come in Phase 6.
+
+**D-037 — Network adapters: filter layers excluded; virtual adapters may still overlap.** Phase 2 (agent fix).
+- **The bug.** `NetworkInterface.GetAllNetworkInterfaces()` also lists NDIS filter layers (for example
+  "Wi-Fi-QoS Packet Scheduler-0000"), each carrying the same bytes as the adapter underneath. Live testing showed
+  totals about 6× too high.
+- **The fix.** The agent reads `GetIfTable2` and skips interfaces with the `FilterInterface` flag.
+- **Known overlap.** VPN adapters (and Hyper-V `vEthernet` over a physical NIC) can still carry the same traffic
+  twice. This is left as is, because which adapter is "real" depends on the setup.
+- **Later.** A per-adapter view, and a hardware-only total using the `HardwareInterface` flag, are candidates for
+  the Sizing module (Phase 8), where monthly transfer must be exact.
+
+**D-038 — Parquet archiving is deferred.** Phase 2. *Superseded by D-079 (Phase 5.1): long-term history is out of v1 scope; there is no Parquet archiving.*
+- SPEC §6 says older data is "compacted to Parquet monthly".
+- At the Phase 1 data rate (about 2–4 MB of metrics per server per month in DuckDB's columnar format), 13 months
+  of tables is small. Parquet export adds file management without a present benefit.
+- Retention deletes expired rows and checkpoints instead. Parquet archiving can be added with the reports in
+  Phase 8, or with hardening in Phase 11, once real database sizes are known from the soak test.
+
+**D-039 — There is no Server service installer yet.** Phase 2.
+- The Server already runs as a Windows service (`AddWindowsService`, service name `SysLenseServer`).
+- Installing it (service, URL, certificate, data ACL) belongs with the installers in Phase 11. Until then:
+  - run `syslense-server` interactively, or
+  - register it with `sc.exe create SysLenseServer binPath= "...\syslense-server.exe"`.
+- See `docs/SERVER.md`.
+
+**D-040 — The SysLense.Server.Tests project.** Phase 2.
+- **Scope.** The project is Windows-only: DPAPI, and the real Agent API for end-to-end tests. It references both the
+  Server and the Agent. The Agent grants it `InternalsVisibleTo`.
+- **appsettings.json.** Both referenced apps publish an `appsettings.json` into the test folder. An after-build
+  target copies the Server's copy last, to keep tests deterministic, and the test agent uses its own content root.
+- **Analyzer.** CA1849 (sync I/O in async methods) is suppressed for test arrange/assert code only.
+
+**D-041 — The health score and findings on the Overview are deferred.** Phase 2.
+SPEC §11 lists a "health score" and "open findings by severity" on the Overview. Both depend on the rule engine
+(Phase 7). The Phase 2 Overview shows connection state and warnings from `AgentStateEvaluator` instead.
+
+**D-042 — IIS parsing and aggregation run in the Agent, not in Core.** Phase 3.
+- AGENTS.md puts analysis logic in Core and AI. Parsing W3C lines and summing them per minute is collection, not
+  analysis.
+- Doing it in the Agent keeps the wire volume and the server's DuckDB small: about 1 row per URL per minute
+  instead of one per request. It also means raw query strings and user names never leave the server they were
+  logged on.
+- The code is pure and unit-tested (`SysLense.Agent/Iis`). The Agent does not reference Core, to stay small.
+  Anything both sides need, such as the W3C field ↔ flag table, lives in Contracts.
+
+**D-043 — Tail positions are committed with the data.** Phase 3.
+- Each collector run writes its batches and every site's tail state in one SQLite transaction
+  (`IBatchStore.CommitAsync`, `collector_state` table).
+- A minute is emitted only once it is complete: when a later minute has been read, or `FlushDelaySeconds` (120)
+  after it ended.
+- The saved offset is the first line of the earliest still-open minute. After a crash, those lines are read again
+  and the minute is emitted once.
+- A clean shutdown emits open minutes and saves the read position. A minute can then arrive in two parts, and the
+  Server merges them by summing counts. Rows are not deduplicated, because each part holds different requests.
+
+**D-044 — How the Server merges IIS minutes.** Phase 3.
+- **Counts, sums and bytes** are added.
+- **p95** of a merged minute, or of all sites together, is the maximum of the parts. This is conservative: an exact
+  merge would need the raw distribution.
+- **On the timeline**, a bucket's p95 is the request-weighted mean of the minute p95s, with the band showing the
+  minute minimum and maximum.
+- **Minutes without rows** inside a bucket count as zero requests (IIS logs every request). Buckets with no rows at
+  all are gaps.
+
+**D-045 — The client is taken from X-Forwarded-For when it is logged.** Phase 3.
+- When a site logs `X-Forwarded-For` (or `CF-Connecting-IP`) as a custom field, the first address in it is the
+  client. Otherwise `c-ip` is.
+- Behind a load balancer or reverse proxy, `c-ip` is the proxy, which would make per-client analysis (storms,
+  scanners) meaningless.
+- A spoofed header can only misattribute that client's own requests.
+
+**D-046 — IIS redaction defaults.** Phase 3.
+- Query strings keep only allow-listed keys, and the list is empty by default. Query strings often carry tokens and
+  personal data.
+- `cs-username` is dropped unless `IncludeUserNames` is set.
+- E-mail addresses in URL paths become `{email}`, in aggregates and in samples. Other ids stay in sample URLs,
+  because they are the evidence for a slow request.
+- Client IPs are kept by default, because SEC-BOT-001 and APP-REQ-001 need them. `HashClientIps` replaces them with
+  `h:` + 12 hex characters of an HMAC-SHA256 with a random per-install salt, kept in `collector_state`. Hashes are
+  stable for one agent but cannot be matched across installs or reversed by lookup.
+- On the Server, samples and client rows follow the 30-day raw-sample retention, not the 13-month metric
+  retention.
+
+**D-047 — Unsupported IIS logging setups are reported, not collected.** Phase 3.
+- These setups are not collected:
+  - server-wide central logging (`centralLogFileMode` CentralW3C or CentralBinary);
+  - non-W3C formats (IIS, NCSA, custom);
+  - ETW-only targets;
+  - disabled logging.
+- Each appears in the sites snapshot and on the Requests page with the reason and what to change.
+- Central W3C logging can be added later if a customer needs it. It adds `s-sitename` to every line and puts all
+  sites in one file.
+
+**D-048 — The IIS-CFG-001 fix is shown now; the rule finding comes in Phase 7.** Phase 3.
+- SPEC §5.2 asks the collector to "raise a finding with the exact fix". Findings, with status, evidence and
+  verification, belong to the rule engine in Phase 7.
+- Phase 3 detects the missing fields: configured fields from applicationHost.config, and observed fields from the
+  logs' `#Fields`. The latter wins, because it is what IIS actually writes.
+- The advice and exact `appcmd` script come from pure Core code (`IisLoggingAdvice`) and are shown on the Requests
+  page and the Overview. Phase 7 wraps the same advice in a finding.
+
+**D-049 — Client aggregates are the evidence model for storms and scanners.** Phase 3.
+- Per-client, per-minute rows (top URLs, 404s, distinct URLs, time, bytes, user agent) let Phase 7 detect
+  APP-REQ-001 (one client and one URL called hundreds of times in a few minutes) and SEC-BOT-001 (many distinct
+  404s) on the Server. No raw request needs to be stored.
+- Top URLs per client are capped at 5 per minute. Merged counts over a window are therefore lower bounds, which the
+  UI says.
+
+**D-050 — The acceptance-scenario IIS fixture is deferred to Phase 7.** Phase 3.
+- SPEC §15 describes about 978 calls from one client in 15 minutes. The Phase 3 fixtures are small, hand-checked
+  logs that cover every parsing edge case.
+- Phase 7, which implements the rules that must fire on it, will generate the full acceptance log with a seeded
+  generator, using the same anonymised IP ranges.
+
+**D-051 — The Requests page shows req/s on the timeline, with adaptive units elsewhere.** Phase 3.
+- The timeline lane uses req/s, as SPEC §11 says.
+- Totals on the Requests page use `Units.Rate`, which switches to req/min or req/h at low traffic, so a quiet site
+  does not read as "0 req/s".
+
+## Phase 4 — SQL collector
+
+**D-052 — SqlClient uses managed networking only; the native SNI DLL is not shipped.** Phase 4 (user decision).
+- `Microsoft.Data.SqlClient.SNI.runtime` is under a proprietary Microsoft licence, which AGENTS.md does not allow.
+  It is referenced with `ExcludeAssets="all"`. `Switch.Microsoft.Data.SqlClient.UseManagedNetworkingOnWindows` is
+  set in the runtime configuration, and again in code.
+- Managed networking supports TCP and named pipes only. Shared memory (`lpc:`) and `(localdb)\…` names are refused
+  by validation, with the alternative given.
+- Discovery picks TCP (configured static port, else the current dynamic port, so SQL Browser is not needed), then
+  named pipes. An instance with only shared memory enabled is reported with how to enable TCP/IP or Named Pipes;
+  it never crashes anything.
+- Managed networking mis-parses `np:\\.\pipe\…`: it reports a LocalDB runtime error (error 50). The bare pipe path
+  connects. `SqlTarget.DataSource` therefore drops the `np:` prefix; both forms are accepted in configuration.
+
+**D-053 — The agent logs in as its service SID by default.** Phase 4.
+- `install` runs `sc sidtype SysLenseAgent unrestricted`, so the LocalSystem service carries
+  `NT SERVICE\SysLenseAgent` in its token. SQL Server can then grant read access to that SID instead of to the
+  machine account, which every LocalSystem service shares.
+- SQL authentication is supported for remote or non-domain servers. The password is read from standard input
+  (`--password-stdin`, never an argument) and stored DPAPI-protected (LocalMachine, with entropy) in `agent.json`.
+
+**D-054 — The login script is printed, never run.** Phase 4.
+- The original plan had a `sql-setup --run` option. It is dropped: AGENTS.md says the tool never executes
+  scripts against monitored systems.
+- `sql-setup` prints the T-SQL; an administrator reviews and runs it. The script grants only read permissions,
+  and a test asserts it contains no ALTER, CONTROL, INSERT, UPDATE or DELETE grant.
+
+**D-055 — The plan cache is always collected; Query Store is added where it is on.** Phase 4 (deviation from
+SPEC §5.3's "else").
+- Query Store is per database; the plan cache is per instance. The plan cache cannot be attributed cheaply to
+  "databases without Query Store", because ad-hoc text has no database id and plan attributes are expensive.
+- So the plan cache delta is taken hourly for the whole instance: the 5,000 entries with the most CPU, grouped by
+  query hash, keeping the union of the top 50 by CPU, duration, reads and executions. Query Store is pulled hourly
+  for each database where it is on, for completed intervals only, with a persisted watermark.
+- The two sources are stored and shown separately, because they overlap.
+- Plan cache rules: entries evicted between two snapshots lose their interval; entries cached after the previous
+  snapshot count fully; a recompiled entry (same key, new creation time) counts as new.
+
+**D-056 — Server-local times are converted where they are read.** Phase 4.
+- DMV and msdb times are server local time. For local instances, the agent converts them with Windows time zone
+  rules, which are correct across DST changes. For remote instances it uses the server's current UTC offset, so
+  rows from before a DST change can be off by one hour.
+- `backupset` rows use their own `time_zone` column (15-minute units) when it is known.
+
+**D-057 — Queries never wait on the workload.** Phase 4.
+- Every batch starts with `SET LOCK_TIMEOUT 5000; SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED; SET
+  DEADLOCK_PRIORITY LOW`. Connections use `ApplicationIntent=ReadOnly` and a pool of at most 4.
+- A database that fails during per-database collection (offline, no user, lock timeout) is skipped for the day.
+  The others continue, and the collector reports itself degraded.
+- Statement text from requests, the plan cache and Query Store is redacted in the agent with a T-SQL tokenizer:
+  literals become placeholders and comments are removed. SQL Agent step commands and job messages have passwords
+  masked.
+
+**D-058 — The error log is read from the ERRORLOG file, for local instances only.** Phase 4.
+- `xp_readerrorlog` needs securityadmin, which is far more than read-only. The agent (LocalSystem) instead reads
+  the path SQL Server reports (`SERVERPROPERTY('ErrorLogFileName')`) incrementally: UTF-16, sharing the file, and
+  finishing `ERRORLOG.1` after a cycle. The first read keeps 24 hours.
+- Remote instances have no error log in SysLense.
+- Failed logins keep only the reason, without the user name or client address. A deadlock graph (trace flag 1222)
+  becomes one entry, without its statements.
+
+**D-059 — Extended Events are deferred.** Phase 4.
+- SPEC §5.3 makes an XE session for deadlocks and long queries optional, and it may only be created with consent,
+  through a documented script.
+- Phase 4 relies on the error log (1205, and trace flag 1222 output), blocking samples and counters. The XE script
+  and reader can follow when a rule needs them.
+
+**D-060 — Off-peak work uses the agent machine's local time and resumes per database.** Phase 4.
+- The default off-peak window is 01:00–05:00 and may wrap past midnight; start = end means always.
+- Index usage runs once a day. Fragmentation runs on `FragmentationDay`: LIMITED mode for indexes of at least
+  1,000 pages. Heaps of at least 128 pages are scanned for forwarded records: DETAILED up to 131,072 pages
+  (1 GB), else SAMPLED.
+- Progress (`day|complete|db…`) is committed with each database's batch, so a restart does not repeat work.
+
+**D-061 — SQL integration tests use the developer's LocalDB.** Phase 4.
+- The tests find `MSSQLLocalDB` through `sqllocaldb info` and connect by its pipe; `SYSLENSE_TEST_SQL` can name
+  another instance. They create a uniquely named scratch database (tables, indexes, heap with forwarded records,
+  Query Store on), run every reader query and collector against it, then drop it.
+- They run as the current user; no login is created on the developer's instance. The low-privilege paths (missing
+  permissions, unreachable instances) are covered by unit tests with a fake reader.
+- LocalDB has no performance counters. The collector reports that as degraded and takes memory totals from
+  `sys.dm_os_sys_info`; the tests check counters only when present.
+
+**D-062 — SQL data on the Server: events in tables, snapshots as JSON.** Phase 4.
+- Waits, request samples, queries, job runs, backups and error log entries are tables. Status, memory,
+  configuration, jobs, indexes and fragmentation are stored whole in `sql_snapshots`, like `iis_sites`, and read
+  back as their contract types.
+- Retention: request samples and status/memory snapshots follow `RawSamplesDays` (30). Top queries follow the new
+  `QueryStatsDays` (90), because they are large. Everything else follows `MetricsDays`.
+- SQL counters are stored in `metrics`, with the SQL instance name as the instance, so the timeline code is reused.
+
+**D-063 — SQL-CFG-001 and the cross-database index comparison are shown now; findings come in Phase 7.** Phase 4.
+- As with IIS-CFG-001 (D-048), the Query Store advice and its script come from pure Core code (`QueryStoreAdvice`)
+  and are shown on the SQL Server page and the Overview.
+- `IndexComparison` matches indexes across databases by definition: type, uniqueness, keys in order, included
+  columns as a set, and filter. Names often differ between tenant clones (e.g. `Temp_Test1`). Databases
+  without the table do not count as missing the index.
+- SQL-IDX-001/002 in Phase 7 build on this.
+- Auto-discovered instances are monitored too: `AutoDiscover`, on by default. The `Configured` flag in the status
+  only says where an instance came from.
+## Phase 5 — Event log, application logs, scheduled tasks
+
+**D-064 — A log file is identified by its first line, not its name.** Phase 5.
+- Each file of a source keeps its own position. The position is stored with the file's name and a SHA-256 hash of
+  its first line.
+- After rename-rolling (`app.log` → `app.log.1`), the renamed file still matches by hash and keeps its position;
+  the new `app.log` starts at 0. Nothing is read twice.
+- A different file with the same first line (a fixed header) is not taken for a rename if it is shorter than the
+  saved position.
+- A file the writer holds exclusively keeps its saved position and is retried next pass.
+
+**D-065 — The last entry of a file waits until the file has been quiet for one pass.** Phase 5.
+- A stack trace may still be being written when the agent reads. The last entry is emitted once a pass finds the
+  file unchanged (one interval later, 30 s by default), so entries are never split.
+- Lines after `MaxLinesPerEntry` are dropped without being counted as rejected.
+
+**D-066 — Only generic log presets are built in; application-specific formats are configuration.** Phase 5
+(user correction; AGENTS.md hard rule, SPEC §5.5). Supersedes an earlier draft that shipped a preset for one
+in-house tool.
+- Presets: `Generic`, `Serilog`, `NLog`, `Log4Net` (default layouts), `Clef` and `JsonLines`. None carries event
+  or job rules: what counts as an event is specific to each application.
+- Everything else (patterns, jobs, events) comes from the user, through `agent.json`, `applog-add`, or the log
+  source wizard.
+- `docs/examples/` holds illustrative configs for made-up tools. Tests check them against fixtures so they stay
+  correct, but nothing loads them by default.
+- Product code, presets, prompts and UI name no customer, application, database, job or tool. Fixture names are
+  made up and appear only in tests.
+
+**D-067 — Task Scheduler's COM interfaces are declared with getters only.** Phase 5.
+- The agent declares its own `[ComImport]` interfaces. Methods that change tasks are either left out (those after the
+  last getter used) or kept only as parameterless `Reserved…` placeholders that hold their vtable slot (Run,
+  put_Enabled, CreateFolder, DeleteFolder…). Changing a task would take new interop code, not a wrong call.
+- Task XML is parsed for actions and triggers. Passwords in arguments are masked, and actions are cut to 500
+  characters.
+
+**D-068 — Task runs are inferred from successive checks.** Phase 5.
+- Task Scheduler's API gives only the last run time and result. A run is recorded when the last run time changes
+  or a task stops running.
+- The end is accurate to the check interval (60 s). A run that starts and ends between two checks has no end time.
+  The Operational event log would be exact, but it is often disabled and is verbose.
+- Runs before the first check are not reported; the task list carries the last run.
+
+**D-069 — Events are classified by provider and event id only.** Phase 5.
+- Message text is localised, so classification never depends on it and works on non-English Windows.
+- Only Critical, Error and Warning events are read, plus a short list of notable informational ones (startup,
+  shutdown, app pool recycles, installs).
+- Positions are `EventRecordID` per channel. A cleared log (the newest id goes backwards) restarts from the backfill
+  window.
+
+**D-070 — Application logs: notable entries are stored, everything is counted.** Phase 5.
+- Entries at `MinLevel` (Warning) and above, and entries matched by an event rule, are sent. All entries are
+  counted per source and minute, with a per-minute cap and a `Dropped` count, so a flood cannot fill the buffer.
+- A minute may arrive in parts (passes are 30 s apart); the server sums the rows.
+- On the server, entries tagged by an event rule (job history) and the counts follow `MetricsDays`; other entries
+  follow `RawSamplesDays`, like IIS samples.
+- E-mail addresses are masked by default in log and event text (`MaskEmails`); credentials are always masked.
+
+**D-071 — JSON-lines presets (CLEF and generic JSON lines) ship too.** Phase 5 (addition).
+- JSON-lines support had to be built for §5.5 anyway. CLEF is the most common JSON log format on .NET servers, so
+  a preset costs nothing: message templates are rendered and `@x` exceptions kept. `JsonLines` recognises common
+  property names of other JSON loggers; `Fields` maps the rest.
+
+**D-072 — The Agent references Core for log parsing and redaction.** Phase 5.
+- The log source wizard on the Server must parse a sample exactly as the agent will. The parser (`AppLogFormat`,
+  `AppLogValues`, `AppLogJobs`) and `TextRedactor` therefore moved to `SysLense.Core` (pure, no I/O), and the
+  Agent references Core. One implementation means the wizard cannot drift from the agent.
+- Core stays free of Agent, Server, ASP.NET, SqlClient and EventLog references (ArchitectureTests). The agent's
+  footprint is unchanged: Core adds no packages.
+
+**D-073 — The log source wizard generates configuration; it never pushes it.** Phase 5 (user decision:
+"Generate config").
+- The wizard runs on the Server, tests the definition live against pasted lines, and outputs JSON plus the
+  `syslense-agent applog-add --file source.json` command.
+- The agent's pull API stays read-only: no endpoint changes agent configuration. `applog-add` runs on the
+  monitored server in an elevated prompt, validates the definition as the service does, and replaces a source
+  with the same name. `applog-remove` deletes one.
+- Pasted samples are kept in the page's memory only and redacted in the preview.
+
+**D-074 — Job runs are sent as `<job>:<phase>` events and paired on the Server.** Phase 5 (SPEC §5.5 job
+extraction).
+- A job's `Start`, `End` and `Failed` patterns become event rules named `job:start`, `job:end` and `job:failed`,
+  tried before other event rules. The agent stays stateless about runs, and the entries reuse the existing
+  `applog.entries` contract and its retention (job history follows `MetricsDays`, D-070).
+- `AppLogJobs.Runs` (Core) pairs them per source, job and instance (the `job` named group). An end without a start
+  starts at end − logged duration. A second start before an end closes the first run as "no end logged". Open
+  runs are "running".
+- The Events & logs page looks back one day before the window, so long runs that started earlier still pair.
+- `:` is therefore not allowed in event rule names, and job names are limited to letters, digits, `_`, `-` and
+  `.`.
+
+**D-075 — The SPEC §15 reference scenario fixtures come with the rule engine.** Phase 5 (deviation, recorded).
+- SPEC §15 puts acceptance fixtures in `tests/fixtures/reference-scenario/`, and they are only exercised by the
+  Phase 7 rules. Until then, unit fixtures stay in per-collector folders (`iis/`, `sql/`, `customlogs/`, …).
+- They already follow the §15 rules: made-up names (TenantA/B/C, SampleApp, ExampleArchiver) and documentation IP
+  ranges only. The reference and generalisation scenarios will be assembled from them in Phase 7.
+
+## Phase 5.1 — Simplification
+
+**D-076 — The App finds the local Agent through the Agent's own `agent.json`.** Phase 5.1 (SPEC §2).
+- **Why.** Both services run on the same server, so there should be nothing to register and no key to copy.
+- **How.** `syslense-agent install` (and `api-key`) writes the API key twice into
+  `%ProgramData%\SysLense\agent.json`, which only Administrators and SYSTEM can read: its SHA-256 (checked by the
+  Agent) and a DPAPI LocalMachine copy (`Api:LocalApiKeyProtected`, entropy `SysLense.Server.Secrets.v1`). The App
+  reads the port, certificate thumbprint and protected key from that file, re-reading it when it changes. The key
+  is never printed.
+- **Overrides.** `SysLense:Agent` (`Enabled`, `ConfigFile`, `Url`, `CertificateThumbprint`, `ApiKeyProtected`,
+  `PullIntervalSeconds`) in appsettings, `server.json` or environment variables; mainly for development.
+- **Problems are shown, not thrown.** No file, API disabled, half set up or unreadable: the Overview shows "Not
+  collecting yet" with the reason, the log has one warning, and `syslense-server status` prints it.
+- **Store unchanged.** Data stays keyed by agent id; the local Agent always has id `local`. Working ingest and
+  storage code is kept as is.
+
+**D-077 — The Agent API listens on loopback only; no firewall rule.** Phase 5.1.
+- `Api:BindAddress` defaults to 127.0.0.1, and a non-loopback address is a configuration error.
+- `install --server-subnet` and `--bind`, the firewall rule and the CIDR parser are removed. `uninstall` only
+  removes the service (and, with `--purge`, the certificate and data).
+
+**D-078 — mTLS (client certificates) is removed.** Phase 5.1 (SPEC §1.2 / §11).
+Nothing but the App on the same server can reach the API, so the API key over pinned TLS is enough.
+`Api:ClientCertificateThumbprints` and the `pull_audit.client_cert` column are gone (an existing buffer keeps the
+unused column; new buffers do not create it).
+
+**D-079 — One retention setting: `Retention:Days` = 45.** Phase 5.1 (SPEC §4).
+- It replaces the four Phase 2–5 settings (metrics 396 days, raw samples 30, query statistics 90, unknown
+  batches 90). Long-term history is out of v1 scope (SPEC §1.2), so there is no Parquet archiving.
+- **Deferred:** the "size-capped" part of SPEC §4 for the App's DuckDB store. It comes with the hardening in a
+  later phase, once real database sizes are measured. The Agent's buffer already has a size cap.
+- The Agent's buffer keeps its own 14-day rolling retention: it is a buffer, not the analysis store.
+
+**D-080 — The App's agent CLI is replaced by `syslense-server status`.** Phase 5.1.
+`agent add/list/test/set-key/enable/disable/remove` and the `server.json` writer are removed. `status` shows
+where the Agent's settings were read from and checks the connection (exit code 1 when it cannot be used). The page
+pickers for choosing a server are removed; every page shows this server.
+
+**D-081 — Project names stay `SysLense.Server` / `syslense-server`.** Phase 5.1 (deviation, recorded).
+The simplified SPEC calls it "the App". Renaming projects, namespaces, the executable and the service now would
+touch every file without changing behaviour; it is left for the packaging phase (single `syslense` CLI, Phase 10).
+The UI and docs say "App".
+
+**D-082 — The "no customer names" guard test.** Phase 5.1.
+- `tests/SysLense.Core.Tests/NoCustomerNamesTests.cs` scans every `.cs`, `.razor`, `.json`, `.css`, `.js`,
+  `.csproj`, `.props`, `.html` and `.txt` file under `src/` (not `bin`/`obj`) for the made-up fixture names
+  (TenantA/B/C, SampleApp, ExampleArchiver, SyncWorker, WebAppPool, the reference-scenario URLs) and for
+  documentation-range IP addresses, which only fixtures use.
+- Real names must never be committed, not even in a test. Whoever knows them can list them, one per line, in
+  the git-ignored `tests/forbidden-names.local.txt`; the test adds them when the file exists.

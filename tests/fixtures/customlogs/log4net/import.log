@@ -1,0 +1,6 @@
+2025-11-25 10:15:01,123 [1] INFO  SampleApp.Program (null) - Service starting
+2025-11-25 10:15:02,456 [Worker-3] WARN  SampleApp.Import.FileWatcher [import] - File orders.csv is locked, retrying
+2025-11-25 10:15:03,789 [Worker-3] ERROR SampleApp.Import.Importer (null) - Import failed
+System.IO.IOException: The process cannot access the file because it is being used by another process.
+   at SampleApp.Import.Importer.Open(String path)
+2025-11-25 10:15:04,000 [1] DEBUG SampleApp.Program - Heartbeat

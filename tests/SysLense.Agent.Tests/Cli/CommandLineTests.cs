@@ -29,10 +29,9 @@ public class CommandLineTests
     [Fact]
     public void Install_ParsesValuesAndFlags()
     {
-        CommandLine.TryParse(["install", "--server-subnet", "10.0.0.0/24", "--port", "7450", "--new-api-key"], out var cmd, out _)
+        CommandLine.TryParse(["install", "--port", "7450", "--new-api-key"], out var cmd, out _)
             .Should().BeTrue();
         cmd!.Name.Should().Be("install");
-        cmd.Get("server-subnet").Should().Be("10.0.0.0/24");
         cmd.Get("port").Should().Be("7450");
         cmd.Has("new-api-key").Should().BeTrue();
         cmd.Has("bind").Should().BeFalse();
@@ -40,10 +39,12 @@ public class CommandLineTests
 
     [Theory]
     [InlineData("bogus")]
-    [InlineData("install", "--server-subnet")]
+    [InlineData("install", "--port")]
+    [InlineData("install", "--server-subnet", "192.0.2.0/24")]
+    [InlineData("install", "--bind", "0.0.0.0")]
     [InlineData("install", "--nope", "x")]
     [InlineData("install", "stray")]
-    [InlineData("uninstall", "--server-subnet", "10.0.0.0/24")]
+    [InlineData("uninstall", "--port", "7450")]
     public void Rejects(params string[] args)
     {
         CommandLine.TryParse(args, out var cmd, out var error).Should().BeFalse();

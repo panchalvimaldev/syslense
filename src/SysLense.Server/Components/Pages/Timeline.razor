@@ -1,0 +1,107 @@
+@page "/timeline"
+@inject DashboardQueries Queries
+@inject NavigationManager Nav
+
+<PageTitle>Timeline · SysLense</PageTitle>
+
+<div class="page-head">
+    <h1>Timeline</h1>
+</div>
+
+@if (_range is { } range)
+{
+    <div class="toolbar">
+        <div class="group" role="group" aria-label="Range">
+            @foreach (var (label, span) in s_presets)
+            {
+                <button type="button" @onclick="() => Go(TimeRange.Last(span, Queries.NowUtc))">@label</button>
+            }
+        </div>
+        <div class="group" role="group" aria-label="Navigate">
+            <button type="button" title="Earlier" @onclick="() => Go(range.Shift(-0.5, Queries.NowUtc))">◀</button>
+            <button type="button" title="Zoom out" @onclick="() => Go(range.ZoomOut(2, Queries.NowUtc))">Zoom out</button>
+            <button type="button" title="Later" @onclick="() => Go(range.Shift(0.5, Queries.NowUtc))">▶</button>
+        </div>
+        <div class="group" role="group" aria-label="Time zone">
+            <button type="button" class="@(_utc ? null : "active")" @onclick="() => SetUtc(false)">Server time</button>
+            <button type="button" class="@(_utc ? "active" : null)" @onclick="() => SetUtc(true)">UTC</button>
+        </div>
+        <span class="muted small range-label">@RangeLabel()</span>
+    </div>
+
+    @if (_error is not null)
+    {
+        <div class="notice error">Could not load the timeline: @_error</div>
+    }
+    else if (_model is null)
+    {
+        <p class="muted">Loading…</p>
+    }
+    else
+    {
+        @if (!_model.HasData)
+        {
+            <div class="notice">No data in this window. Data appears a few minutes after an agent is first pulled.</div>
+        }
+        <TimelineChart Lanes="_model.Lanes" Range="_model.Range" Bucket="_model.Bucket" Zone="Zone" OnZoom="Zoom" />
+        <p class="muted small">Lines show the average per @Units.Duration(_model.Bucket) bucket; shaded bands show the min–max range. Gaps mean no data.</p>
+    }
+}
+
+@code {
+    private static readonly (string Label, TimeSpan Span)[] s_presets =
+    [
+        ("1 h", TimeSpan.FromHours(1)), ("6 h", TimeSpan.FromHours(6)), ("24 h", TimeSpan.FromHours(24)),
+        ("7 d", TimeSpan.FromDays(7)), ("30 d", TimeSpan.FromDays(30)),
+    ];
+
+    private string _agentId = string.Empty;
+    private TimeRange? _range;
+    private TimelineModel? _model;
+    private string? _error;
+    private bool _utc;
+
+    [SupplyParameterFromQuery(Name = "from")] public string? FromQuery { get; set; }
+
+    [SupplyParameterFromQuery(Name = "to")] public string? ToQuery { get; set; }
+
+    [SupplyParameterFromQuery(Name = "tz")] public string? TzQuery { get; set; }
+
+    private TimeZoneInfo Zone => _utc || _model is null ? TimeZoneInfo.Utc : _model.Zone;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        _agentId = Queries.Agent.Id;
+        _utc = string.Equals(TzQuery, "utc", StringComparison.OrdinalIgnoreCase);
+        _error = null;
+        try
+        {
+            _range = TimeRangeQuery.TryParse(FromQuery, ToQuery) ?? await Queries.DefaultRangeAsync(_agentId, CancellationToken.None);
+            _model = await Queries.GetTimelineAsync(_agentId, _range.Value, CancellationToken.None);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            _error = ex.Message;
+        }
+    }
+
+    private void Zoom((double From, double To) selection)
+    {
+        if (_range is { } r)
+        {
+            Go(r.Zoom(selection.From, selection.To));
+        }
+    }
+
+    private void SetUtc(bool utc) =>
+        Nav.NavigateTo(Nav.GetUriWithQueryParameter("tz", utc ? "utc" : null));
+
+    private void Go(TimeRange range) =>
+        Nav.NavigateTo(Nav.GetUriWithQueryParameters(new Dictionary<string, object?>
+        {
+            ["from"] = TimeRangeQuery.Format(range.FromUtc),
+            ["to"] = TimeRangeQuery.Format(range.ToUtc),
+        }));
+
+    private string RangeLabel() => _range is { } r ? TimeRangeQuery.Label(r, Zone) : string.Empty;
+}

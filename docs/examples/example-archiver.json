@@ -1,0 +1,24 @@
+{
+  "Name": "ExampleArchiver",
+  "Folder": "C:\\ProgramData\\ExampleArchiver\\Logs",
+  "FilePattern": "ExampleArchiver-*.log",
+  "Pattern": "^\\[(?<timestamp>\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2})\\]\\s*\\[(?<level>[A-Za-z]+)\\]\\s*(?:\\[(?<thread>[^\\]]{1,40})\\]\\s*)?(?<message>.*)$",
+  "Jobs": [
+    {
+      "Name": "backup",
+      "Start": "^Starting (?<backup_type>full|differential|log) backup of database (?<job>\\w+)",
+      "End": "^Backup of database (?<job>\\w+) completed in (?<duration>\\d+(?::\\d{2}){1,2}|(?:\\d+[hms]\\s?)+), size (?<size>[\\d.]+ [KMGT]?B)",
+      "Failed": "^Backup of database (?<job>\\w+) failed"
+    },
+    {
+      "Name": "upload",
+      "Start": "^Uploading (?<job>\\S+) \\((?<size>[\\d.]+ [KMGT]?B)\\)",
+      "End": "^Upload completed: (?<job>\\S+) (?<size>[\\d.]+ [KMGT]?B) in (?<duration>(?:\\d+[hms]\\s?)+) \\((?<speed>[\\d.]+ [KMG]B/s)\\)",
+      "Failed": "^Upload of (?<job>\\S+) failed"
+    }
+  ],
+  "Events": [
+    { "Name": "compress_completed", "Pattern": "^Compression completed in (?<duration>(?:\\d+[hms]\\s?)+), compressed size (?<size>[\\d.]+ [KMGT]?B)" },
+    { "Name": "resources", "Pattern": "^Resources: CPU (?<cpu_pct>\\d+)%, memory (?<memory>[\\d.]+ [KMGT]?B)" }
+  ]
+}

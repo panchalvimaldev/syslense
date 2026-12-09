@@ -1,0 +1,414 @@
+@page "/sql"
+@using SysLense.Contracts.Payloads
+@using SysLense.Server.Storage
+@inject DashboardQueries Queries
+@inject NavigationManager Nav
+
+<PageTitle>SQL Server · SysLense</PageTitle>
+
+<div class="page-head">
+    <h1>SQL Server</h1>
+    @if (_model?.Status is { Instances.Count: > 1 } st)
+    {
+        <select class="agent-select" value="@_model.Instance" @onchange="InstanceChanged" aria-label="Instance">
+            @foreach (var i in st.Instances)
+            {
+                <option value="@i.Instance">@i.Instance</option>
+            }
+        </select>
+    }
+</div>
+
+@if (_range is { } range)
+{
+    <div class="toolbar">
+        <div class="group" role="group" aria-label="Range">
+            @foreach (var (label, span) in s_presets)
+            {
+                <button type="button" @onclick="() => Go(TimeRange.Last(span, Queries.NowUtc))">@label</button>
+            }
+        </div>
+        <div class="group" role="group" aria-label="Navigate">
+            <button type="button" title="Earlier" @onclick="() => Go(range.Shift(-0.5, Queries.NowUtc))">◀</button>
+            <button type="button" title="Later" @onclick="() => Go(range.Shift(0.5, Queries.NowUtc))">▶</button>
+        </div>
+        <div class="group" role="group" aria-label="Time zone">
+            <button type="button" class="@(_utc ? null : "active")" @onclick="() => SetUtc(false)">Server time</button>
+            <button type="button" class="@(_utc ? "active" : null)" @onclick="() => SetUtc(true)">UTC</button>
+        </div>
+        <a class="small" href="@TimelineLink()">Show on timeline</a>
+        <span class="muted small range-label">@RangeLabel()</span>
+    </div>
+
+    @if (_error is not null)
+    {
+        <div class="notice error">Could not load SQL Server data: @_error</div>
+    }
+    else if (_model is null)
+    {
+        <p class="muted">Loading…</p>
+    }
+    else if (_model.Status is null)
+    {
+        <div class="notice">No SQL Server data from this server yet. The agent finds local instances automatically; remote or non-default
+            ones are added with <code>syslense-agent sql-add</code>. Create the read-only login with <code>syslense-agent sql-setup</code>.</div>
+    }
+    else
+    {
+        var m = _model;
+
+        <section class="panel">
+            <h2>Instances</h2>
+            <table class="data">
+                <thead><tr><th>Instance</th><th>Address</th><th>Status</th><th>Login</th><th>Version</th><th>Missing permissions</th><th>Databases without access</th></tr></thead>
+                <tbody>
+                    @foreach (var i in m.Status.Instances)
+                    {
+                        <tr>
+                            <td><a href="@InstanceLink(i.Instance)">@i.Instance</a> @if (!i.Configured) { <span class="muted small">(discovered)</span> }</td>
+                            <td class="small mono">@(i.Server.Length > 0 ? i.Server : "–")</td>
+                            <td class="small @(i.Connected ? null : "warn")">@(i.Connected ? "Collecting" : i.Error ?? "Not connected")</td>
+                            <td class="small mono">@(i.LoginName ?? "–")</td>
+                            <td class="small">@(i.Version ?? "–")</td>
+                            <td class="small @(i.MissingPermissions.Count > 0 ? "warn" : null)">@(i.MissingPermissions.Count > 0 ? string.Join("; ", i.MissingPermissions) : "none")</td>
+                            <td class="small">@(i.DatabasesWithoutAccess.Count > 0 ? string.Join(", ", i.DatabasesWithoutAccess) : "none")</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+            <p class="muted small">Snapshot from @Time(m.Status.TimestampUtc, "dd MMM HH:mm"). SysLense only reads; statement text is stored with literals replaced by placeholders.</p>
+        </section>
+
+        @if (m.QueryStoreAdvice is { } qs)
+        {
+            <section class="advice">
+                <h2><span class="rule">@qs.RuleId</span> @qs.Title</h2>
+                <ul class="small">
+                    @foreach (var line in qs.Impact)
+                    {
+                        <li>@line</li>
+                    }
+                </ul>
+                <p class="small muted">Fix (SysLense never runs it; review and run it yourself):</p>
+                <pre>@qs.Script</pre>
+            </section>
+        }
+
+        <div class="tiles">
+            <div class="tile"><span>Version</span><b>@(m.Config is { } c ? $"{c.Version} {c.ProductLevel}" : "–")</b></div>
+            <div class="tile"><span>Edition</span><b>@(m.Config?.Edition ?? "–")</b></div>
+            <div class="tile"><span>Max server memory</span><b class="@(m.Memory?.MaxServerMemoryMb == int.MaxValue ? "warn" : null)">@MaxMemory(m.Memory)</b></div>
+            <div class="tile"><span>SQL memory (total / target)</span><b>@(m.Memory is { } mem ? $"{Units.Bytes(mem.TotalServerMemoryKb * 1024)} / {Units.Bytes(mem.TargetServerMemoryKb * 1024)}" : "–")</b></div>
+            <div class="tile"><span>Started</span><b>@(m.Config is { } c2 ? Time(c2.StartTimeUtc, "dd MMM HH:mm") : "–")</b></div>
+        </div>
+
+        <section class="panel">
+            <h2>Top waits</h2>
+            @if (m.Waits.Count == 0)
+            {
+                <p class="muted small">No wait statistics in this window.</p>
+            }
+            else
+            {
+                var total = Math.Max(1, m.Waits.Sum(w => w.WaitMs));
+                <table class="data">
+                    <thead><tr><th>Wait type</th><th class="num">Wait time</th><th class="num">Share</th><th class="num">Signal (CPU queue)</th><th class="num">Waits</th><th class="num">Avg per wait</th></tr></thead>
+                    <tbody>
+                        @foreach (var w in m.Waits)
+                        {
+                            <tr>
+                                <td class="mono">@w.WaitType</td>
+                                <td class="num">@Units.Milliseconds(w.WaitMs)</td>
+                                <td class="num">@Units.Number(100.0 * w.WaitMs / total, "%")</td>
+                                <td class="num">@Units.Milliseconds(w.SignalMs)</td>
+                                <td class="num">@Units.Count(w.Tasks)</td>
+                                <td class="num">@(w.Tasks > 0 ? Units.Milliseconds((double)w.WaitMs / w.Tasks) : "–")</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            }
+        </section>
+
+        <section class="panel">
+            <h2>Top queries</h2>
+            <div class="toolbar">
+                <div class="group" role="group" aria-label="Order">
+                    @foreach (var o in Enum.GetValues<SqlQueryOrder>())
+                    {
+                        <button type="button" class="@(o == _order ? "active" : null)" @onclick="() => SetOrder(o)">@o</button>
+                    }
+                </div>
+                <span class="muted small">Query Store (hourly, per database where it is on) and plan cache (hourly deltas, whole instance) are listed separately.</span>
+            </div>
+            @if (m.TopQueries.Count == 0)
+            {
+                <p class="muted small">No query statistics in this window (the first ones arrive about an hour after the agent starts).</p>
+            }
+            else
+            {
+                <table class="data">
+                    <thead><tr><th>Source</th><th>Database</th><th>Statement</th><th class="num">Executions</th><th class="num">CPU</th><th class="num">Duration</th><th class="num">Avg</th><th class="num">Max</th><th class="num">Logical reads</th></tr></thead>
+                    <tbody>
+                        @foreach (var q in m.TopQueries)
+                        {
+                            <tr>
+                                <td class="small">@(q.Source == SqlQuerySources.QueryStore ? "Query Store" : "Plan cache")</td>
+                                <td class="small">@(q.Database ?? "–")</td>
+                                <td class="small sql" title="@q.Text">@(q.ObjectName is { } obj ? $"[{obj}] " : null)@Short(q.Text)</td>
+                                <td class="num">@Units.Count(q.Executions)</td>
+                                <td class="num">@Units.Milliseconds(q.CpuMs)</td>
+                                <td class="num">@Units.Milliseconds(q.DurationMs)</td>
+                                <td class="num">@Units.Milliseconds(q.AvgDurationMs)</td>
+                                <td class="num">@Units.Milliseconds(q.MaxDurationMs)</td>
+                                <td class="num">@Units.Count(q.LogicalReads)</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            }
+        </section>
+
+        <section class="panel">
+            <h2>Blocking</h2>
+            <RequestTable Rows="m.Blocking.Select(r => r.Sample).ToList()" Zone="Zone" Empty="No blocked or blocking requests were sampled in this window." />
+        </section>
+
+        <section class="panel">
+            <h2>Longest-running requests</h2>
+            <RequestTable Rows="m.LongRunning.Select(r => r.Sample).ToList()" Zone="Zone" Empty="No requests above the long-running threshold were sampled in this window." />
+        </section>
+
+        <section class="panel">
+            <h2>SQL Agent jobs</h2>
+            @if (m.Jobs is { } jobs)
+            {
+                <p class="muted small">@jobs.Jobs.Count job(s); history reaches back to @(jobs.OldestHistoryUtc is { } o ? Time(o, "dd MMM yyyy HH:mm") : "–") (@Units.Count(jobs.HistoryRows) rows).</p>
+            }
+            @if (m.JobRuns.Count == 0)
+            {
+                <p class="muted small">No job runs in this window.</p>
+            }
+            else
+            {
+                <table class="data">
+                    <thead><tr><th>Start</th><th>Job</th><th>Step</th><th>Status</th><th class="num">Duration</th><th>Message</th></tr></thead>
+                    <tbody>
+                        @foreach (var r in m.JobRuns)
+                        {
+                            <tr>
+                                <td class="small">@Time(r.Run.StartUtc, "dd MMM HH:mm:ss")</td>
+                                <td>@r.Run.JobName</td>
+                                <td class="small">@(r.Run.StepId == 0 ? "(job outcome)" : $"{r.Run.StepId}: {r.Run.StepName}")</td>
+                                <td class="small @(r.Run.Status == "Succeeded" ? null : "warn")">@r.Run.Status</td>
+                                <td class="num">@Units.Milliseconds(r.Run.DurationSeconds * 1000.0)</td>
+                                <td class="small msg" title="@r.Run.Message">@Short(r.Run.Message)</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            }
+        </section>
+
+        <section class="panel">
+            <h2>Backups</h2>
+            @if (m.Backups.Count == 0)
+            {
+                <p class="muted small">No backups recorded (msdb backup history from the last 30 days is read when the agent starts).</p>
+            }
+            else
+            {
+                var recovery = m.Config?.Databases.ToDictionary(d => d.Name, d => d.RecoveryModel, StringComparer.OrdinalIgnoreCase);
+                <table class="data">
+                    <thead><tr><th>Database</th><th>Recovery model</th><th>Last full</th><th class="num">Full size</th><th>Last differential</th><th>Last log</th></tr></thead>
+                    <tbody>
+                        @foreach (var b in m.Backups)
+                        {
+                            <tr>
+                                <td>@b.Database</td>
+                                <td class="small">@(recovery?.GetValueOrDefault(b.Database) ?? "–")</td>
+                                <td class="small">@Units.Ago(b.LastFullUtc, Queries.NowUtc)</td>
+                                <td class="num">@(b.LastFullBytes is { } s ? Units.Bytes(s) : "–")</td>
+                                <td class="small">@Units.Ago(b.LastDiffUtc, Queries.NowUtc)</td>
+                                <td class="small">@Units.Ago(b.LastLogUtc, Queries.NowUtc)</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            }
+        </section>
+
+        <section class="panel">
+            <h2>Indexes</h2>
+            @if (m.Indexes.Count == 0)
+            {
+                <p class="muted small">No index data yet: indexes are collected once a day in the off-peak window (default 01:00–05:00 server time).</p>
+            }
+            else
+            {
+                <table class="data">
+                    <thead><tr><th>Database</th><th class="num">Indexes</th><th class="num">Heaps</th><th class="num">Unused nonclustered</th><th class="num">Missing-index suggestions</th><th class="num">Size</th><th>Collected</th></tr></thead>
+                    <tbody>
+                        @foreach (var i in m.Indexes)
+                        {
+                            <tr>
+                                <td>@i.Database</td>
+                                <td class="num">@i.Indexes</td>
+                                <td class="num">@i.Heaps</td>
+                                <td class="num @(i.UnusedNonclustered > 0 ? "warn" : null)">@i.UnusedNonclustered</td>
+                                <td class="num">@i.MissingSuggestions</td>
+                                <td class="num">@Units.Bytes(i.SizeKb * 1024)</td>
+                                <td class="small">@Time(i.TimestampUtc, "dd MMM HH:mm")</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            }
+
+            @if (m.IndexDifferences.Count > 0)
+            {
+                <h3>Indexes that differ between databases with the same tables</h3>
+                <table class="data">
+                    <thead><tr><th>Table</th><th>Keys</th><th>Included</th><th>Name(s)</th><th>Present in</th><th>Missing in</th><th class="num">Reads</th></tr></thead>
+                    <tbody>
+                        @foreach (var d in m.IndexDifferences.Take(DashboardQueries.SqlTopN))
+                        {
+                            <tr>
+                                <td>@d.Schema.@d.Table</td>
+                                <td class="small mono">@d.KeyColumns</td>
+                                <td class="small mono">@(d.IncludedColumns ?? "–")</td>
+                                <td class="small">@string.Join(", ", d.Names)</td>
+                                <td class="small">@string.Join(", ", d.PresentIn)</td>
+                                <td class="small warn">@string.Join(", ", d.MissingIn)</td>
+                                <td class="num">@Units.Count(d.Reads)</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            }
+
+            @if (m.Fragmentation.Count > 0)
+            {
+                <h3>Fragmented indexes and heaps with forwarded records (weekly scan)</h3>
+                <table class="data">
+                    <thead><tr><th>Table</th><th>Index</th><th>Mode</th><th class="num">Fragmentation</th><th class="num">Pages</th><th class="num">Forwarded records</th></tr></thead>
+                    <tbody>
+                        @foreach (var f in m.Fragmentation)
+                        {
+                            <tr>
+                                <td>@f.Table</td>
+                                <td class="small">@(f.IndexId == 0 ? "(heap)" : f.IndexName)</td>
+                                <td class="small">@f.Mode</td>
+                                <td class="num">@(f.IndexId == 0 ? "–" : Units.Number(f.AvgFragmentationPct, "%"))</td>
+                                <td class="num">@Units.Count(f.PageCount)</td>
+                                <td class="num">@(f.ForwardedRecords is { } fr ? Units.Count(fr) + (f.RecordCount is > 0 ? $" ({Units.Number(100.0 * fr / f.RecordCount.Value, "%")})" : string.Empty) : "–")</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            }
+        </section>
+
+        <section class="panel">
+            <h2>Error log</h2>
+            @if (m.ErrorLog.Count == 0)
+            {
+                <p class="muted small">No errors, I/O warnings, deadlocks, restarts or failed logins in this window (the error log is read for instances on the agent's machine).</p>
+            }
+            else
+            {
+                <table class="data">
+                    <thead><tr><th>Time</th><th>Category</th><th>Error</th><th>Source</th><th>Message</th></tr></thead>
+                    <tbody>
+                        @foreach (var e in m.ErrorLog)
+                        {
+                            <tr>
+                                <td class="small">@Time(e.Entry.TimestampUtc, "dd MMM HH:mm:ss")</td>
+                                <td class="small @(e.Entry.Category is "error" or "io" or "deadlock" ? "warn" : null)">@e.Entry.Category.Replace('_', ' ')</td>
+                                <td class="small">@(e.Entry.ErrorNumber is { } n ? $"{n} (sev {e.Entry.Severity})" : "–")</td>
+                                <td class="small mono">@e.Entry.Source</td>
+                                <td class="small msg" title="@e.Entry.Text">@Short(e.Entry.Text)</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            }
+        </section>
+    }
+}
+
+@code {
+    private static readonly (string Label, TimeSpan Span)[] s_presets =
+    [
+        ("1 h", TimeSpan.FromHours(1)), ("6 h", TimeSpan.FromHours(6)), ("24 h", TimeSpan.FromHours(24)), ("7 d", TimeSpan.FromDays(7)),
+    ];
+
+    private string _agentId = string.Empty;
+    private TimeRange? _range;
+    private SqlModel? _model;
+    private string? _error;
+    private bool _utc;
+    private SqlQueryOrder _order;
+
+    [SupplyParameterFromQuery(Name = "instance")] public string? InstanceQuery { get; set; }
+
+    [SupplyParameterFromQuery(Name = "from")] public string? FromQuery { get; set; }
+
+    [SupplyParameterFromQuery(Name = "to")] public string? ToQuery { get; set; }
+
+    [SupplyParameterFromQuery(Name = "tz")] public string? TzQuery { get; set; }
+
+    [SupplyParameterFromQuery(Name = "order")] public string? OrderQuery { get; set; }
+
+    private TimeZoneInfo Zone => _utc || _model is null ? TimeZoneInfo.Utc : _model.Zone;
+
+    private TimeRange Range => _range ?? default;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        _agentId = Queries.Agent.Id;
+        _utc = string.Equals(TzQuery, "utc", StringComparison.OrdinalIgnoreCase);
+        _order = Enum.TryParse<SqlQueryOrder>(OrderQuery, ignoreCase: true, out var o) ? o : SqlQueryOrder.Cpu;
+        _error = null;
+        try
+        {
+            _range = TimeRangeQuery.TryParse(FromQuery, ToQuery) ?? TimeRange.Last(TimeSpan.FromHours(24), Queries.NowUtc);
+            _model = await Queries.GetSqlAsync(_agentId, InstanceQuery, _range.Value, _order, CancellationToken.None);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            _error = ex.Message;
+        }
+    }
+
+    private static string MaxMemory(SqlMemoryPayload? m) => m?.MaxServerMemoryMb switch
+    {
+        null => "–",
+        int.MaxValue => "not set",
+        { } mb => Units.Bytes(mb * 1024 * 1024),
+    };
+
+    private static string Short(string? text) => text is null ? "–" : text.Length <= 160 ? text : text[..160] + "…";
+
+    private string Time(DateTime utc, string format) =>
+        TimeZoneInfo.ConvertTimeFromUtc(utc, Zone).ToString(format, CultureInfo.InvariantCulture);
+
+    private void InstanceChanged(ChangeEventArgs e) => Nav.NavigateTo(Nav.GetUriWithQueryParameter("instance", e.Value?.ToString()));
+
+    private string InstanceLink(string instance) => Nav.GetUriWithQueryParameter("instance", instance);
+
+    private void SetUtc(bool utc) => Nav.NavigateTo(Nav.GetUriWithQueryParameter("tz", utc ? "utc" : null));
+
+    private void SetOrder(SqlQueryOrder order) => Nav.NavigateTo(Nav.GetUriWithQueryParameter("order", order.ToString().ToLowerInvariant()));
+
+    private void Go(TimeRange range) =>
+        Nav.NavigateTo(Nav.GetUriWithQueryParameters(new Dictionary<string, object?>
+        {
+            ["from"] = TimeRangeQuery.Format(range.FromUtc), ["to"] = TimeRangeQuery.Format(range.ToUtc),
+        }));
+
+    private string TimelineLink() =>
+        $"timeline?from={TimeRangeQuery.Format(Range.FromUtc)}&to={TimeRangeQuery.Format(Range.ToUtc)}{(_utc ? "&tz=utc" : string.Empty)}";
+
+    private string RangeLabel() => _range is { } r ? TimeRangeQuery.Label(r, Zone) : string.Empty;
+}

@@ -24,4 +24,35 @@ internal sealed class FakeBatchStore : IBatchStore
     public Task<PruneResult> PruneAsync(DateTime nowUtc, CancellationToken cancellationToken) => throw new NotSupportedException();
 
     public Task AppendAuditAsync(PullAuditEntry entry, CancellationToken cancellationToken) => Task.CompletedTask;
+
+    public Dictionary<string, string> State { get; } = new(StringComparer.Ordinal);
+
+    public int Commits { get; private set; }
+
+    public Task<string?> GetStateAsync(string key, CancellationToken cancellationToken)
+    {
+        lock (Batches)
+        {
+            return Task.FromResult(State.TryGetValue(key, out var v) ? v : null);
+        }
+    }
+
+    public Task CommitAsync(IReadOnlyList<PendingBatch> batches, IReadOnlyDictionary<string, string> state, CancellationToken cancellationToken)
+    {
+        lock (Batches)
+        {
+            Commits++;
+            foreach (var b in batches)
+            {
+                Batches.Add(new StoredBatch(Batches.Count + 1, b.Kind, b.CreatedUtc, b.PayloadJson));
+            }
+
+            foreach (var (k, v) in state)
+            {
+                State[k] = v;
+            }
+        }
+
+        return Task.CompletedTask;
+    }
 }

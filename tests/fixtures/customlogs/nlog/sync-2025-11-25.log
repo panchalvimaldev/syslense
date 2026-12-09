@@ -1,0 +1,5 @@
+2025-11-25 10:15:01.1234|INFO|SampleApp.Program|Application started
+2025-11-25 10:15:02.5000|WARN|SampleApp.Sync.Client|Sync of TenantA took 3.2 seconds
+2025-11-25 10:15:03.0000|ERROR|SampleApp.Sync.Client|Sync of TenantB failed
+System.Net.Http.HttpRequestException: Connection refused (203.0.113.5:443)
+2025-11-25 10:15:04.0000|DEBUG|SampleApp.Cache|Cache hit ratio 0.93

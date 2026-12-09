@@ -73,4 +73,24 @@ public class WindowsSourcesIntegrationTests
     [Fact]
     public void Network_ReadsWithoutThrowing() =>
         new WindowsNetworkSource().Read().Should().OnlyContain(a => a.BytesIn >= 0 && a.BytesOut >= 0);
+
+    [Fact]
+    public void Network_InterfaceTableLayout_MatchesDotNetInterfaceIds()
+    {
+        // Validates the MIB_IF_ROW2 offsets: every GUID read from GetIfTable2 must be a real interface id.
+        var table = WindowsNetworkSource.ReadInterfaceTable();
+        var dotnetIds = System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces()
+            .Select(n => n.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        table.Should().NotBeEmpty();
+        table.Select(r => r.Id).Should().Contain(id => dotnetIds.Contains(id));
+        table.Where(r => r.IsFilter).Select(r => r.Id).Should().OnlyContain(id => dotnetIds.Contains(id));
+    }
+
+    [Fact]
+    public void Network_ExcludesNdisFilterLayers()
+    {
+        var filters = WindowsNetworkSource.FilterInterfaceIds();
+        new WindowsNetworkSource().Read().Should().NotContain(a => filters.Contains(a.Id));
+    }
 }

@@ -8,6 +8,11 @@
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <PackageReference Include="Microsoft.AspNetCore.TestHost" />
+    <!-- Managed SqlClient networking only, as in the Agent (D-052). -->
+    <PackageReference Include="Microsoft.Data.SqlClient.SNI.runtime" ExcludeAssets="all" />
+  </ItemGroup>
+  <ItemGroup>
+    <RuntimeHostConfigurationOption Include="Switch.Microsoft.Data.SqlClient.UseManagedNetworkingOnWindows" Value="true" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\SysLense.Agent\SysLense.Agent.csproj" />

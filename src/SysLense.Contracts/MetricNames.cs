@@ -44,4 +44,33 @@ public static class MetricNames
     public const string NetBytesInPerSec = "net.bytes_in.per_sec";
     /// <summary>Network bytes sent per second; <see cref="Payloads.MetricPoint.Sum"/> is the exact byte total in the minute.</summary>
     public const string NetBytesOutPerSec = "net.bytes_out.per_sec";
+
+    // SQL Server (batch kind sql.counters; MetricPoint.Instance is the SQL instance name).
+
+    /// <summary>SQL Server page life expectancy, seconds.</summary>
+    public const string SqlPageLifeExpectancyS = "sql.ple.s";
+    /// <summary>SQL Server batch requests per second.</summary>
+    public const string SqlBatchRequestsPerSec = "sql.batch_requests.per_sec";
+    /// <summary>SQL compilations per second.</summary>
+    public const string SqlCompilationsPerSec = "sql.compilations.per_sec";
+    /// <summary>SQL re-compilations per second.</summary>
+    public const string SqlRecompilationsPerSec = "sql.recompilations.per_sec";
+    /// <summary>Memory the buffer manager currently uses, bytes (Total Server Memory).</summary>
+    public const string SqlTotalServerMemoryBytes = "sql.total_server_memory.bytes";
+    /// <summary>Memory SQL Server wants, bytes (Target Server Memory).</summary>
+    public const string SqlTargetServerMemoryBytes = "sql.target_server_memory.bytes";
+    /// <summary>Queries waiting for a memory grant.</summary>
+    public const string SqlMemoryGrantsPending = "sql.memory_grants_pending";
+    /// <summary>User connections.</summary>
+    public const string SqlUserConnections = "sql.user_connections";
+    /// <summary>Processes blocked.</summary>
+    public const string SqlProcessesBlocked = "sql.processes_blocked";
+    /// <summary>Lazy writes per second (buffer pool pressure).</summary>
+    public const string SqlLazyWritesPerSec = "sql.lazy_writes.per_sec";
+    /// <summary>Physical page reads per second.</summary>
+    public const string SqlPageReadsPerSec = "sql.page_reads.per_sec";
+    /// <summary>Physical page writes per second.</summary>
+    public const string SqlPageWritesPerSec = "sql.page_writes.per_sec";
+    /// <summary>Deadlocks per second (all lock types).</summary>
+    public const string SqlDeadlocksPerSec = "sql.deadlocks.per_sec";
 }

@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <Triggers>
+    <BootTrigger>
+      <Delay>PT5M</Delay>
+    </BootTrigger>
+    <LogonTrigger>
+      <UserId>EXAMPLE\ops-admin</UserId>
+    </LogonTrigger>
+    <CalendarTrigger>
+      <StartBoundary>2024-03-01T06:00:00</StartBoundary>
+      <ScheduleByMonthDayOfWeek>
+        <Weeks>
+          <Week>1</Week>
+          <Week>Last</Week>
+        </Weeks>
+        <DaysOfWeek>
+          <Sunday />
+        </DaysOfWeek>
+      </ScheduleByMonthDayOfWeek>
+    </CalendarTrigger>
+  </Triggers>
+  <Principals>
+    <Principal id="LocalSystem">
+      <GroupId>S-1-5-32-544</GroupId>
+    </Principal>
+  </Principals>
+  <Actions Context="LocalSystem">
+    <ComHandler>
+      <ClassId>{01575CFE-9A55-4003-A5E1-F38D1EBDCBE1}</ClassId>
+    </ComHandler>
+  </Actions>
+</Task>

@@ -1,0 +1,209 @@
+@page "/"
+@implements IDisposable
+@inject DashboardQueries Queries
+
+<PageTitle>Overview · SysLense</PageTitle>
+
+<div class="page-head">
+    <h1>Overview</h1>
+    <span class="muted">Refreshes every 30 s · last @(_loadedUtc is { } t ? Units.Ago(t, Queries.NowUtc) : "–")</span>
+</div>
+
+@if (_error is not null)
+{
+    <div class="notice error">Could not load the overview: @_error</div>
+}
+else if (_card is null)
+{
+    <p class="muted">Loading…</p>
+}
+else
+{
+    var card = _card;
+    var state = card.Evaluation.State;
+    @if (card.SetupProblem is { } problem)
+    {
+        <section class="empty">
+            <h2>Not collecting yet</h2>
+            <p>@problem</p>
+            <p class="muted">SysLense reads the Agent installed on this server. Once the Agent is installed, data appears within a few
+                minutes; nothing else needs to be configured.</p>
+        </section>
+    }
+    <div class="cards">
+            <article class="card">
+                <header class="card-head">
+                    <div>
+                        <h2><a href="timeline">@card.Agent.Name</a></h2>
+                        <div class="muted small">@HostLine(card)</div>
+                    </div>
+                    <span class="chip state-@state.ToString().ToLowerInvariant()" title="@StateHelp(state)">@StateLabel(state)</span>
+                </header>
+
+                <div class="small muted">
+                    Last pull @Units.Ago(card.State?.LastSuccessUtc, Queries.NowUtc)
+                    @if (card.State is { } s)
+                    {
+                        <text> · @s.BatchesIngested.ToString("N0", CultureInfo.InvariantCulture) batches ingested</text>
+                    }
+                    @if (card.Health is { } h)
+                    {
+                        <text> · agent @h.AgentVersion</text>
+                    }
+                </div>
+
+                @if (state == AgentConnectionState.Error && card.State?.LastError is { } err)
+                {
+                    <div class="notice error small">@err</div>
+                }
+
+                @if (card.Evaluation.Warnings.Count > 0)
+                {
+                    <ul class="warnings small">
+                        @foreach (var w in card.Evaluation.Warnings)
+                        {
+                            <li>@w</li>
+                        }
+                    </ul>
+                }
+
+                @if (card.IisAdvice.Count > 0)
+                {
+                    <ul class="warnings small">
+                        @foreach (var a in card.IisAdvice)
+                        {
+                            <li><a class="warn" href="requests">@a.Advice.RuleId</a> @a.Advice.Title</li>
+                        }
+                    </ul>
+                }
+
+                @if (card.SqlAdvice.Count > 0 || card.SqlProblems.Count > 0)
+                {
+                    <ul class="warnings small">
+                        @foreach (var a in card.SqlAdvice)
+                        {
+                            <li><a class="warn" href="@SqlLink(card, a.Instance)">@a.Advice.RuleId</a> @a.Advice.Title</li>
+                        }
+                        @foreach (var p in card.SqlProblems)
+                        {
+                            <li><a class="warn" href="@SqlLink(card, p.Instance)">SQL @p.Instance</a>
+                                @(p.Connected ? "missing permissions: " + string.Join("; ", p.MissingPermissions) : "not readable: " + (p.Error ?? "unknown error"))</li>
+                        }
+                    </ul>
+                }
+
+                @if (card.Logs.Any)
+                {
+                    var events = "events?";
+                    <ul class="warnings small">
+                        @if (card.Logs.UnexpectedShutdowns > 0)
+                        {
+                            <li><a class="warn" href="@($"{events}category=unexpected_shutdown&from={TimeRangeQuery.Format(Queries.NowUtc.AddDays(-7))}&to={TimeRangeQuery.Format(Queries.NowUtc)}")">@card.Logs.UnexpectedShutdowns unexpected shutdown(s)</a> in the last 7 days</li>
+                        }
+                        @if (card.Logs.ErrorEvents > 0)
+                        {
+                            <li><a class="warn" href="@($"{events}errors=1")">@Units.Count(card.Logs.ErrorEvents) error event(s)</a> in the Windows event log in the last 24 h</li>
+                        }
+                        @foreach (var task in card.Logs.FailingTasks.Take(3))
+                        {
+                            <li><a class="warn" href="events#tasks">Task @task.Path</a> last run failed: @(task.LastResultText ?? "unknown result")</li>
+                        }
+                        @if (card.Logs.FailingTasks.Count > 3)
+                        {
+                            <li>… and @(card.Logs.FailingTasks.Count - 3) more failing task(s)</li>
+                        }
+                        @foreach (var source in card.Logs.SourceProblems)
+                        {
+                            <li><a class="warn" href="events#logs">Log @source.Name</a> @source.Problem</li>
+                        }
+                    </ul>
+                }
+
+                <div class="sparks">
+                    @foreach (var spark in card.Sparklines)
+                    {
+                        <Sparkline Data="spark" Range="card.SparklineRange" />
+                    }
+                </div>
+
+                <footer class="card-foot small">
+                    @if (card.FullestVolume is { } v)
+                    {
+                        var usedPct = 100.0 * (v.TotalBytes - v.FreeBytes) / v.TotalBytes;
+                        <span class="@(usedPct > 90 ? "warn" : null)">Fullest volume @v.Name @Units.Number(usedPct, "%") used (@Units.Bytes(v.FreeBytes) free)</span>
+                    }
+                    @foreach (var e in card.RecentEvents)
+                    {
+                        <span class="event" title="@e.Detail">@e.Kind.Replace('_', ' ') · @Units.Ago(e.TimestampUtc, Queries.NowUtc)</span>
+                    }
+                </footer>
+            </article>
+    </div>
+}
+
+@code {
+    private static readonly TimeSpan s_refresh = TimeSpan.FromSeconds(30);
+    private AgentCard? _card;
+    private DateTime? _loadedUtc;
+    private string? _error;
+    private Timer? _timer;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadAsync();
+        _timer = new Timer(_ => _ = InvokeAsync(async () =>
+        {
+            await LoadAsync();
+            StateHasChanged();
+        }), null, s_refresh, s_refresh);
+    }
+
+    private async Task LoadAsync()
+    {
+        try
+        {
+            _card = await Queries.GetOverviewAsync(CancellationToken.None);
+            _loadedUtc = Queries.NowUtc;
+            _error = null;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            _error = ex.Message;
+        }
+    }
+
+    private static string SqlLink(AgentCard card, string instance) =>
+        $"sql?instance={Uri.EscapeDataString(instance)}";
+
+    private static string HostLine(AgentCard card)
+    {
+        if (card.Host is not { } h)
+        {
+            return card.State?.MachineName ?? card.Agent.Url;
+        }
+
+        return $"{h.MachineName} · {h.OsProductName} (build {h.OsBuild}) · {h.LogicalProcessors} logical CPUs · {Units.Bytes(h.TotalPhysicalMemoryBytes)} RAM";
+    }
+
+    private static string StateLabel(AgentConnectionState s) => s switch
+    {
+        AgentConnectionState.Online => "Online",
+        AgentConnectionState.Stale => "Stale",
+        AgentConnectionState.Offline => "Offline",
+        AgentConnectionState.Error => "Unreachable",
+        AgentConnectionState.Pending => "Waiting for first pull",
+        _ => "Disabled",
+    };
+
+    private static string StateHelp(AgentConnectionState s) => s switch
+    {
+        AgentConnectionState.Online => "The last pull succeeded recently.",
+        AgentConnectionState.Stale => "No successful pull for more than 2.5 pull intervals.",
+        AgentConnectionState.Offline => "No successful pull for more than 10 pull intervals.",
+        AgentConnectionState.Error => "The most recent pull failed; see the message below.",
+        AgentConnectionState.Pending => "The agent has not been pulled yet.",
+        _ => "Importing is disabled (SysLense:Agent:Enabled).",
+    };
+
+    public void Dispose() => _timer?.Dispose();
+}

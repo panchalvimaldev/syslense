@@ -31,3 +31,6 @@ secrets/
 
 ## Fixtures are committed on purpose (anonymised), including any .db/.parquet in there
 !tests/fixtures/**
+
+## Real names the "no customer names" guard test must also reject (never committed)
+tests/forbidden-names.local.txt

@@ -1,0 +1,5 @@
+{"@t":"2025-11-25T10:29:01.1234567Z","@mt":"Uploaded {File} in {ElapsedMilliseconds} ms","File":"report.pdf","ElapsedMilliseconds":1532,"SourceContext":"SampleApp.Upload"}
+{"@t":"2025-11-25T10:29:05.0000000+01:00","@l":"Warning","@m":"Retrying in 5s","Attempt":2}
+{"@t":"2025-11-25T10:30:00.0000000Z","@l":"Error","@mt":"Failed to send mail to {Recipient}","@x":"System.Net.Mail.SmtpException: Failure sending mail.\r\n   at SampleApp.Mail.Sender.Send()","Recipient":"someone@example.com"}
+not json at all
+{"@t":"2025-11-25T10:31:00.0000000Z","@l":"Fatal","@m":"Host terminated unexpectedly"}

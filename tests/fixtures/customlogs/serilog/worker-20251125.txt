@@ -1,0 +1,7 @@
+2025-11-25 10:15:01.123 +01:00 [INF] Starting SampleApp.Worker 1.0.0
+2025-11-25 10:15:02.456 +01:00 [WRN] Retrying connection to 192.0.2.10 (attempt 2)
+2025-11-25 10:15:03.789 +01:00 [ERR] Order 4711 could not be saved
+System.TimeoutException: The operation has timed out.
+   at SampleApp.Orders.Repository.Save(Order order)
+2025-11-25 10:15:04.000 +01:00 [DBG] Cache warmed in 120 ms
+2025-11-25 10:15:05.000 +01:00 [FTL] Worker stopped unexpectedly

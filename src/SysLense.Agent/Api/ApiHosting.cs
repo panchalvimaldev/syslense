@@ -11,7 +11,7 @@ namespace SysLense.Agent.Api;
 /// <summary>Outcome of API endpoint setup, logged at start.</summary>
 internal sealed record ApiStatus(bool Listening, string Description);
 
-/// <summary>Configures Kestrel for the pull API: HTTPS only, pinned certificate, optional mTLS, tight limits.</summary>
+/// <summary>Configures Kestrel for the pull API: HTTPS only, pinned certificate, loopback (the App runs on the same server), tight limits.</summary>
 internal static class ApiHosting
 {
     public static ApiStatus Configure(WebApplicationBuilder builder, AgentOptions options)
@@ -42,7 +42,6 @@ internal static class ApiHosting
                 $"Pull API not started: no usable TLS certificate ({certSource}). Run 'syslense-agent install' to create one.");
         }
 
-        var allowed = api.ClientCertificateThumbprints.ToHashSet(StringComparer.OrdinalIgnoreCase);
         builder.WebHost.UseKestrelHttpsConfiguration();
         builder.WebHost.ConfigureKestrel(k =>
         {
@@ -56,16 +55,12 @@ internal static class ApiHosting
                 {
                     ServerCertificate = cert,
                     SslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13,
-                    ClientCertificateMode = allowed.Count > 0 ? ClientCertificateMode.RequireCertificate : ClientCertificateMode.NoCertificate,
-                    // Client certificates are self-signed and pinned by thumbprint, so chain errors are expected.
-                    ClientCertificateValidation = (c, _, _) => allowed.Count == 0 || allowed.Contains(c.Thumbprint),
                 });
             });
         });
 
-        var mtls = allowed.Count > 0 ? $", client certificate required ({allowed.Count} pinned)" : string.Empty;
         return new ApiStatus(true,
-            $"Pull API listening on https://{api.BindAddress}:{api.Port}{ContractVersion()} (certificate {cert.Thumbprint}, {certSource}{mtls}).");
+            $"Pull API listening on https://{api.BindAddress}:{api.Port}{ContractVersion()} (certificate {cert.Thumbprint}, {certSource}).");
     }
 
     private static string ContractVersion() => Contracts.ContractVersion.ApiPrefix;

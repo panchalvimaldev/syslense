@@ -17,6 +17,7 @@
       <_Parameter1>windows</_Parameter1>
     </AssemblyAttribute>
     <InternalsVisibleTo Include="SysLense.Agent.Tests" />
+    <InternalsVisibleTo Include="SysLense.Server.Tests" />
     <Using Include="Microsoft.AspNetCore.Builder" />
     <Using Include="Microsoft.AspNetCore.Hosting" />
     <Using Include="Microsoft.AspNetCore.Http" />
@@ -25,9 +26,17 @@
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" />
     <PackageReference Include="Microsoft.Data.Sqlite" />
+    <PackageReference Include="Microsoft.Data.SqlClient" />
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" />
+    <!-- The native SNI DLL has a proprietary licence: excluded; SqlClient runs with managed networking (D-052). -->
+    <PackageReference Include="Microsoft.Data.SqlClient.SNI.runtime" ExcludeAssets="all" PrivateAssets="none" />
+  </ItemGroup>
+  <ItemGroup>
+    <RuntimeHostConfigurationOption Include="Switch.Microsoft.Data.SqlClient.UseManagedNetworkingOnWindows" Value="true" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\SysLense.Contracts\SysLense.Contracts.csproj" />
+    <ProjectReference Include="..\SysLense.Core\SysLense.Core.csproj" />
   </ItemGroup>
   <ItemGroup>
     <Content Update="appsettings.Development.json" CopyToPublishDirectory="Never" />

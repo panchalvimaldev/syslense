@@ -1,0 +1,275 @@
+@page "/requests"
+@using SysLense.Contracts.Payloads
+@using SysLense.Server.Storage
+@inject DashboardQueries Queries
+@inject NavigationManager Nav
+
+<PageTitle>Requests · SysLense</PageTitle>
+
+<div class="page-head">
+    <h1>Requests</h1>
+</div>
+
+@if (_range is { } range)
+{
+    <div class="toolbar">
+        <div class="group" role="group" aria-label="Range">
+            @foreach (var (label, span) in s_presets)
+            {
+                <button type="button" @onclick="() => Go(TimeRange.Last(span, Queries.NowUtc))">@label</button>
+            }
+        </div>
+        <div class="group" role="group" aria-label="Navigate">
+            <button type="button" title="Earlier" @onclick="() => Go(range.Shift(-0.5, Queries.NowUtc))">◀</button>
+            <button type="button" title="Later" @onclick="() => Go(range.Shift(0.5, Queries.NowUtc))">▶</button>
+        </div>
+        <div class="group" role="group" aria-label="Time zone">
+            <button type="button" class="@(_utc ? null : "active")" @onclick="() => SetUtc(false)">Server time</button>
+            <button type="button" class="@(_utc ? "active" : null)" @onclick="() => SetUtc(true)">UTC</button>
+        </div>
+        <a class="small" href="@TimelineLink()">Show on timeline</a>
+        <span class="muted small range-label">@RangeLabel()</span>
+    </div>
+
+    @if (_error is not null)
+    {
+        <div class="notice error">Could not load requests: @_error</div>
+    }
+    else if (_model is null)
+    {
+        <p class="muted">Loading…</p>
+    }
+    else
+    {
+        var m = _model;
+
+        @if (m.Sites is null && m.Totals.Requests == 0)
+        {
+            <div class="notice">No IIS data from this server yet. IIS data appears within a few minutes when IIS is installed and logging is enabled.</div>
+        }
+        else if (m.Sites is { IisInstalled: false })
+        {
+            <div class="notice">IIS is not installed on this server (no applicationHost.config).</div>
+        }
+
+        @foreach (var a in m.Advice)
+        {
+            <section class="advice">
+                <h2><span class="rule">@a.Advice.RuleId</span> @a.Advice.Title</h2>
+                <ul class="small">
+                    @foreach (var line in a.Advice.Impact)
+                    {
+                        <li>@line</li>
+                    }
+                </ul>
+                <p class="small muted">Fix (SysLense never runs it; review and run it yourself):</p>
+                <pre>@a.Advice.Script</pre>
+            </section>
+        }
+
+        <div class="tiles">
+            <div class="tile"><span>Requests</span><b>@Units.Count(m.Totals.Requests)</b></div>
+            <div class="tile"><span>Average rate</span><b>@Rate(m.Totals)</b></div>
+            <div class="tile"><span>5xx</span><b class="@(m.Totals.ServerErrors > 0 ? "warn" : null)">@Units.Count(m.Totals.ServerErrors)</b></div>
+            <div class="tile"><span>Average time-taken</span><b>@Ms(m.Totals.AvgMs)</b></div>
+            <div class="tile"><span>Worst minute p95</span><b>@Ms(m.Totals.P95MaxMs)</b></div>
+        </div>
+
+        <section class="panel">
+            <h2>Top URLs by total time-taken</h2>
+            @if (m.TopUrls.Count == 0)
+            {
+                <p class="muted small">No requests in this window.</p>
+            }
+            else
+            {
+                <table class="data">
+                    <thead><tr><th>Site</th><th>Method</th><th>URL</th><th class="num">Requests</th><th class="num">Total time</th><th class="num">Avg</th><th class="num">Worst p95</th><th class="num">Max</th><th class="num">4xx</th><th class="num">5xx</th><th class="num">Sent</th></tr></thead>
+                    <tbody>
+                        @foreach (var u in m.TopUrls)
+                        {
+                            <tr>
+                                <td>@SiteName(u.SiteId)</td>
+                                <td>@u.Method</td>
+                                <td class="url" title="@(u.IsOther ? "Less busy URLs of each minute, folded together" : u.Url)">@(u.IsOther ? "(other URLs)" : u.Url)</td>
+                                <td class="num">@Units.Count(u.Count)</td>
+                                <td class="num">@(u.TimeSumMs is { } t ? Units.Milliseconds(t) : "–")</td>
+                                <td class="num">@Ms(u.AvgMs)</td>
+                                <td class="num">@Ms(u.P95MaxMs)</td>
+                                <td class="num">@Ms(u.MaxMs)</td>
+                                <td class="num">@Units.Count(u.Status4xx)</td>
+                                <td class="num @(u.Status5xx > 0 ? "warn" : null)">@Units.Count(u.Status5xx)</td>
+                                <td class="num">@(u.BytesSent is { } b ? Units.Bytes(b) : "–")</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            }
+        </section>
+
+        <section class="panel">
+            <h2>Busiest clients</h2>
+            @if (m.TopClients.Count == 0)
+            {
+                <p class="muted small">No client data in this window.</p>
+            }
+            else
+            {
+                <table class="data">
+                    <thead><tr><th>Client</th><th class="num">Requests</th><th class="num">Total time</th><th class="num">Max</th><th class="num">404</th><th class="num">5xx</th><th>Most called URLs</th><th>User agent</th><th>Active</th></tr></thead>
+                    <tbody>
+                        @foreach (var c in m.TopClients)
+                        {
+                            <tr>
+                                <td class="mono">@c.Client</td>
+                                <td class="num">@Units.Count(c.Count)</td>
+                                <td class="num">@(c.TimeSumMs is { } t ? Units.Milliseconds(t) : "–")</td>
+                                <td class="num">@Ms(c.MaxMs)</td>
+                                <td class="num">@Units.Count(c.Status404)</td>
+                                <td class="num @(c.Status5xx > 0 ? "warn" : null)">@Units.Count(c.Status5xx)</td>
+                                <td class="small">@string.Join(", ", c.TopUrls.Select(u => $"{u.Url} ×{u.Count.ToString("N0", CultureInfo.InvariantCulture)}"))</td>
+                                <td class="small ua" title="@c.UserAgent">@(c.UserAgent ?? "–")</td>
+                                <td class="small">@Time(c.FirstUtc, ActiveFormat(c)) – @Time(c.LastUtc, ActiveFormat(c)) (@c.ActiveMinutes min)</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            }
+        </section>
+
+        @if (m.TopNotFoundClients.Count > 0)
+        {
+            <section class="panel">
+                <h2>Clients with the most 404s</h2>
+                <p class="muted small">Many distinct missing URLs from one client usually means a scanner or a broken integration.</p>
+                <table class="data">
+                    <thead><tr><th>Client</th><th class="num">404</th><th class="num">Requests</th><th class="num">Most URLs in a minute</th><th>Examples</th><th>User agent</th></tr></thead>
+                    <tbody>
+                        @foreach (var c in m.TopNotFoundClients)
+                        {
+                            <tr>
+                                <td class="mono">@c.Client</td>
+                                <td class="num warn">@Units.Count(c.Status404)</td>
+                                <td class="num">@Units.Count(c.Count)</td>
+                                <td class="num">@c.MaxDistinctUrlsPerMinute</td>
+                                <td class="small">@string.Join(", ", c.TopUrls.Select(u => u.Url))</td>
+                                <td class="small ua" title="@c.UserAgent">@(c.UserAgent ?? "–")</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </section>
+        }
+
+        <section class="panel">
+            <h2>Slowest requests</h2>
+            <SampleTable Samples="m.Slowest" Zone="Zone" SiteName="SiteName" />
+        </section>
+
+        <section class="panel">
+            <h2>Recent server errors (5xx)</h2>
+            <SampleTable Samples="m.ServerErrors" Zone="Zone" SiteName="SiteName" />
+        </section>
+
+        @if (m.Sites is { IisInstalled: true } sites)
+        {
+            <section class="panel">
+                <h2>IIS logging status</h2>
+                @if (sites.Problem is not null)
+                {
+                    <div class="notice error small">@sites.Problem</div>
+                }
+                <table class="data">
+                    <thead><tr><th>Site</th><th>Status</th><th>Log folder</th><th>Current file</th><th class="num">Lines parsed</th><th class="num">Rejected</th><th>Last write</th><th class="num">Behind</th><th>Missing fields</th></tr></thead>
+                    <tbody>
+                        @foreach (var s in sites.Sites)
+                        {
+                            <tr>
+                                <td>@s.Name <span class="muted">(@s.SiteId)</span></td>
+                                <td class="small @(s.Problem is null ? null : "warn")">@(s.Problem ?? "Collecting")</td>
+                                <td class="small mono">@(s.LogDirectory ?? "–")</td>
+                                <td class="small mono">@(s.CurrentFile ?? "–")</td>
+                                <td class="num">@Units.Count(s.LinesParsed)</td>
+                                <td class="num @(s.LinesRejected > 0 ? "warn" : null)">@Units.Count(s.LinesRejected)</td>
+                                <td class="small">@Units.Ago(s.LastLogWriteUtc, Queries.NowUtc)</td>
+                                <td class="num">@(s.BytesBehind is { } b ? Units.Bytes(b) : "–")</td>
+                                <td class="small @(s.MissingUsefulFields.Count > 0 ? "warn" : null)">@(s.MissingUsefulFields.Count > 0 ? string.Join(", ", s.MissingUsefulFields) : "none")</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+                <p class="muted small">Snapshot from @Time(sites.TimestampUtc, "dd MMM HH:mm"). Client addresses and query strings are redacted by the agent according to its settings.</p>
+            </section>
+        }
+    }
+}
+
+@code {
+    private static readonly (string Label, TimeSpan Span)[] s_presets =
+    [
+        ("1 h", TimeSpan.FromHours(1)), ("6 h", TimeSpan.FromHours(6)), ("24 h", TimeSpan.FromHours(24)), ("7 d", TimeSpan.FromDays(7)),
+    ];
+
+    private string _agentId = string.Empty;
+    private TimeRange? _range;
+    private RequestsModel? _model;
+    private string? _error;
+    private bool _utc;
+
+    [SupplyParameterFromQuery(Name = "from")] public string? FromQuery { get; set; }
+
+    [SupplyParameterFromQuery(Name = "to")] public string? ToQuery { get; set; }
+
+    [SupplyParameterFromQuery(Name = "tz")] public string? TzQuery { get; set; }
+
+    private TimeZoneInfo Zone => _utc || _model is null ? TimeZoneInfo.Utc : _model.Zone;
+
+    private TimeRange Range => _range ?? default;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        _agentId = Queries.Agent.Id;
+        _utc = string.Equals(TzQuery, "utc", StringComparison.OrdinalIgnoreCase);
+        _error = null;
+        try
+        {
+            _range = TimeRangeQuery.TryParse(FromQuery, ToQuery) ?? TimeRange.Last(TimeSpan.FromHours(24), Queries.NowUtc);
+            _model = await Queries.GetRequestsAsync(_agentId, _range.Value, CancellationToken.None);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            _error = ex.Message;
+        }
+    }
+
+    private string SiteName(int id) =>
+        _model?.Sites?.Sites.FirstOrDefault(s => s.SiteId == id)?.Name ?? $"Site {id.ToString(CultureInfo.InvariantCulture)}";
+
+    /// <summary>Requests per second over the elapsed part of the window.</summary>
+    private string Rate(IisTotals totals)
+    {
+        var end = Range.ToUtc < Queries.NowUtc ? Range.ToUtc : Queries.NowUtc;
+        var seconds = (end - Range.FromUtc).TotalSeconds;
+        return totals.Minutes > 0 && seconds > 0 ? Units.Rate(totals.Requests / seconds, "req") : "–";
+    }
+
+    private static string ActiveFormat(IisClientSummary c) => c.FirstUtc.Date == c.LastUtc.Date ? "HH:mm" : "dd MMM HH:mm";
+
+    private static string Ms(double? ms) => ms is { } v ? Units.Number(v, "ms") : "–";
+
+    private string Time(DateTime utc, string format) =>
+        TimeZoneInfo.ConvertTimeFromUtc(utc, Zone).ToString(format, CultureInfo.InvariantCulture);
+
+    private void SetUtc(bool utc) => Nav.NavigateTo(Nav.GetUriWithQueryParameter("tz", utc ? "utc" : null));
+
+    private void Go(TimeRange range) =>
+        Nav.NavigateTo(Nav.GetUriWithQueryParameters(new Dictionary<string, object?>
+        {
+            ["from"] = TimeRangeQuery.Format(range.FromUtc), ["to"] = TimeRangeQuery.Format(range.ToUtc),
+        }));
+
+    private string TimelineLink() =>
+        $"timeline?from={TimeRangeQuery.Format(Range.FromUtc)}&to={TimeRangeQuery.Format(Range.ToUtc)}{(_utc ? "&tz=utc" : string.Empty)}";
+
+    private string RangeLabel() => _range is { } r ? TimeRangeQuery.Label(r, Zone) : string.Empty;
+}

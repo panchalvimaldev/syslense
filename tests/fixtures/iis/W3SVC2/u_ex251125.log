@@ -1,0 +1,20 @@
+#Software: Microsoft Internet Information Services 10.0
+#Version: 1.0
+#Date: 2025-11-25 10:29:00
+#Fields: date time s-ip cs-method cs-uri-stem cs-uri-query s-port cs-username c-ip cs(User-Agent) cs(Referer) sc-status sc-substatus sc-win32-status time-taken
+2025-11-25 10:29:01 10.0.0.5 GET /Report/GetReportDetail id=4711&token=secret 443 - 203.0.113.10 Mozilla/5.0+(Windows+NT+10.0) - 200 0 0 5210
+2025-11-25 10:29:03 10.0.0.5 GET /Report/GetReportDetail id=4712&token=secret 443 - 203.0.113.10 Mozilla/5.0+(Windows+NT+10.0) - 200 0 0 6120
+2025-11-25 10:29:05 10.0.0.5 GET /Orders/GetInvoicePdf/12345 - 443 alice 198.51.100.7 Mozilla/5.0 - 200 0 0 140
+2025-11-25 10:29:30 10.0.0.5 POST /api/Users/jane.doe@example.com/save - 443 - 198.51.100.7 Mozilla/5.0 - 500 0 0 830
+2025-11-25 10:29:40 10.0.0.5 GET /Orders/GetInvoicePdf/67890 - 443 - 198.51.100.7 Mozilla/5.0 - 200 0 0 95
+this is not a log line
+2025-11-25 10:30:02 10.0.0.5 GET /backup.zip - 443 - 203.0.113.66 - - 404 0 2 3
+2025-11-25 10:30:03 10.0.0.5 GET /.env - 443 - 203.0.113.66 - - 404 0 2 2
+#Software: Microsoft Internet Information Services 10.0
+#Version: 1.0
+#Date: 2025-11-25 11:00:00
+#Fields: date time s-ip cs-method cs-uri-stem cs-uri-query s-port cs-username c-ip cs(User-Agent) cs(Referer) cs-host sc-status sc-substatus sc-win32-status sc-bytes cs-bytes time-taken X-Forwarded-For
+2025-11-25 11:00:10 10.0.0.5 GET /itemsync - 443 - 203.0.113.20 Sync/2.1 - app.example.org 200 0 0 6150 512 2800 -
+2025-11-25 11:00:11 10.0.0.5 GET /itemsyncv3 - 443 - 203.0.113.20 Sync/2.1 - app.example.org 200 0 0 6020 498 600 -
+2025-11-25 11:00:20 10.0.0.5 GET /home/index - 443 - 10.0.0.1 Mozilla/5.0 - app.example.org 200 0 0 15000 300 45 192.0.2.44,+10.0.0.1
+2025-11-25 11:00:59 10.0.0.5 GET /home/index - 443 - 10.0.0.1 Mozilla/5.0 - app.example.org 304 0 0 120 300 12 192.0.2.44

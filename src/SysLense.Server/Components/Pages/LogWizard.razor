@@ -1,0 +1,298 @@
+@page "/logs/wizard"
+@using System.Globalization
+@using SysLense.Contracts.Payloads
+@using SysLense.Core.Logs
+
+<PageTitle>Log source wizard · SysLense</PageTitle>
+
+<div class="page-head">
+    <h1>Log source wizard</h1>
+    <span class="muted small">Define how the agent reads an application's log files. Paste sample lines, adjust, check the result, then
+        apply the definition on the agent. Nothing here is saved or sent anywhere.</span>
+</div>
+
+<section class="panel">
+    <h2>1. Sample lines</h2>
+    <p class="muted small">Paste some lines from the log, ideally including a multi-line error and a whole batch job if the application runs
+        any. At most @LogSourceWizard.MaxSampleLines.ToString("N0", CultureInfo.InvariantCulture) lines are read.</p>
+    <textarea class="wiz-sample" rows="10" spellcheck="false" aria-label="Sample lines" @bind="_sample" @bind:event="oninput" @bind:after="Retest"></textarea>
+    <div class="toolbar">
+        <button type="button" @onclick="Detect">Detect format</button>
+        @if (_detected is { } detected)
+        {
+            <span class="small">@(detected.Count == 0 ? "No built-in format reads these lines: use a custom pattern below."
+                : string.Join(", ", detected.Select(x => $"{x.Preset} {x.Share:P0}")))</span>
+        }
+    </div>
+</section>
+
+<section class="panel">
+    <h2>2. Format</h2>
+    <div class="wiz-grid">
+        <label>Preset
+            <select @bind="_preset" @bind:after="Retest">
+                <option value="">(none: custom)</option>
+                @foreach (var p in AppLogFormat.Presets.Keys)
+                {
+                    <option value="@p">@p</option>
+                }
+            </select>
+        </label>
+        <label>Format
+            <select @bind="_format" @bind:after="Retest">
+                <option value="">(from preset)</option>
+                <option value="@AppLogFormat.RegexFormat">regex</option>
+                <option value="@AppLogFormat.JsonLinesFormat">JSON lines</option>
+            </select>
+        </label>
+        <label>Time zone of the timestamps
+            <input @bind="_timeZone" @bind:event="oninput" @bind:after="Retest" placeholder="agent machine's (e.g. UTC, W. Europe Standard Time)" />
+        </label>
+        <label>Lowest level sent
+            <select @bind="_minLevel" @bind:after="Retest">
+                <option value="">Warning (default)</option>
+                @foreach (var l in AppLogLevels.Ordered)
+                {
+                    <option value="@l">@l</option>
+                }
+            </select>
+        </label>
+        <label class="wide">Line pattern (regex with named groups; overrides the preset)
+            <input class="mono" @bind="_pattern" @bind:event="oninput" @bind:after="Retest"
+                   placeholder="^(?<timestamp>\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) (?<level>\w+) (?<message>.*)$" />
+        </label>
+        <label class="wide">Timestamp formats (.NET formats, comma-separated; empty for ISO-like timestamps)
+            <input class="mono" @bind="_timestampFormats" @bind:event="oninput" @bind:after="Retest" placeholder="dd/MM/yyyy HH:mm:ss" />
+        </label>
+        <label class="check"><input type="checkbox" @bind="_multiline" @bind:after="Retest" /> Lines that start no entry continue the previous one (stack traces)</label>
+    </div>
+    <p class="muted small">Groups: <code>timestamp</code> (required), <code>level</code>, <code>message</code>, <code>entity</code>, <code>duration</code>,
+        <code>size</code>, <code>speed</code>; any other named group is kept as an attribute. For JSON lines, map properties below if their names are unusual.</p>
+    <div class="wiz-grid">
+        @foreach (var role in s_jsonRoles)
+        {
+            <label>JSON property for @role
+                <input class="mono" value="@_fields.GetValueOrDefault(role)" @oninput="e => SetField(role, e.Value?.ToString())" placeholder="(common names)" />
+            </label>
+        }
+    </div>
+</section>
+
+<section class="panel">
+    <h2>3. Jobs and events (optional)</h2>
+    <p class="muted small">A job turns the lines that start and end a batch run (an export, an import, a backup made by your own tool) into runs with
+        durations, shown next to SQL Agent jobs and scheduled tasks. Patterns are regexes matched against the message, case-insensitive; a
+        <code>(?&lt;job&gt;…)</code> group names the instance (e.g. a database) so a start pairs with its end, and <code>duration</code>/<code>size</code>
+        groups are read as values.</p>
+    @foreach (var j in _jobs)
+    {
+        <div class="wiz-row">
+            <input class="mono" placeholder="name, e.g. nightly_export" @bind="j.Name" @bind:event="oninput" @bind:after="Retest" aria-label="Job name" />
+            <input class="mono" placeholder="start pattern" @bind="j.Start" @bind:event="oninput" @bind:after="Retest" aria-label="Start pattern" />
+            <input class="mono" placeholder="end pattern" @bind="j.End" @bind:event="oninput" @bind:after="Retest" aria-label="End pattern" />
+            <input class="mono" placeholder="failed pattern" @bind="j.Failed" @bind:event="oninput" @bind:after="Retest" aria-label="Failed pattern" />
+            <button type="button" @onclick="() => Remove(j)">Remove</button>
+        </div>
+    }
+    <div class="toolbar"><button type="button" @onclick="AddJob">Add job</button></div>
+    @foreach (var e in _events)
+    {
+        <div class="wiz-row">
+            <input class="mono" placeholder="event name, e.g. cache_cleared" @bind="e.Name" @bind:event="oninput" @bind:after="Retest" aria-label="Event name" />
+            <input class="mono wide" placeholder="pattern" @bind="e.Pattern" @bind:event="oninput" @bind:after="Retest" aria-label="Event pattern" />
+            <select @bind="e.Level" @bind:after="Retest" aria-label="Event level">
+                <option value="">(line's level)</option>
+                @foreach (var l in AppLogLevels.Ordered)
+                {
+                    <option value="@l">@l</option>
+                }
+            </select>
+            <button type="button" @onclick="() => Remove(e)">Remove</button>
+        </div>
+    }
+    <div class="toolbar"><button type="button" @onclick="AddEvent">Add event rule</button></div>
+</section>
+
+<section class="panel">
+    <h2>4. Result</h2>
+    @if (_result is not { } r)
+    {
+        <p class="muted small">Paste sample lines to see how they are read.</p>
+    }
+    else if (r.Error is not null)
+    {
+        <div class="notice error">@r.Error</div>
+    }
+    else
+    {
+        <p class="small">@r.Lines lines → <b>@r.Entries.Count entries</b>, @r.Rejected line(s) matching no entry
+            @(r.Rejected > 0 ? "(check the pattern or the timestamp formats)" : null); @r.Notable would be sent, the rest only counted.</p>
+        @if (r.Runs.Count > 0)
+        {
+            <table class="data">
+                <thead><tr><th>Job</th><th>About</th><th>Start (UTC)</th><th>End (UTC)</th><th class="num">Duration</th><th>Outcome</th></tr></thead>
+                <tbody>
+                    @foreach (var run in r.Runs)
+                    {
+                        <tr>
+                            <td class="small">@run.Job</td>
+                            <td class="small">@(run.Instance ?? "–")</td>
+                            <td class="small">@Utc(run.StartUtc)</td>
+                            <td class="small">@Utc(run.EndUtc)</td>
+                            <td class="num">@(run.DurationMs is { } d ? Units.Duration(TimeSpan.FromMilliseconds(d)) : "–")</td>
+                            <td class="small @(run.Outcome == AppLogJobs.FailedOutcome ? "warn" : null)">@run.Outcome</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        }
+        <table class="data">
+            <thead><tr><th>Time (UTC)</th><th>Level</th><th>Event</th><th>About</th><th class="num">Duration</th><th class="num">Size</th><th>Message</th><th>Attributes</th></tr></thead>
+            <tbody>
+                @foreach (var e in r.Entries.Take(50))
+                {
+                    <tr>
+                        <td class="small">@Utc(e.TimestampUtc)</td>
+                        <td class="small">@e.Level</td>
+                        <td class="small">@(e.Event ?? "–")</td>
+                        <td class="small">@(e.Entity ?? "–")</td>
+                        <td class="num">@(e.DurationMs is { } d ? Units.Duration(TimeSpan.FromMilliseconds(d)) : "–")</td>
+                        <td class="num">@(e.SizeBytes is { } s ? Units.Bytes(s) : "–")</td>
+                        <td class="small msg" title="@e.Message">@e.Message.Split('\n')[0]@(e.Lines > 1 ? $" (+{e.Lines - 1} lines)" : null)</td>
+                        <td class="small mono">@(e.Attributes is { } a ? string.Join(" ", a.Select(kv => kv.Key + "=" + kv.Value)) : null)</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+        @if (r.Entries.Count > 50)
+        {
+            <p class="muted small">First 50 of @r.Entries.Count entries shown.</p>
+        }
+    }
+</section>
+
+<section class="panel">
+    <h2>5. Apply on the agent</h2>
+    <div class="wiz-grid">
+        <label>Source name
+            <input @bind="_name" @bind:event="oninput" @bind:after="Retest" placeholder="e.g. OrderService" />
+        </label>
+        <label>Folder on the server
+            <input class="mono" @bind="_folder" @bind:event="oninput" @bind:after="Retest" placeholder="D:\Apps\OrderService\logs" />
+        </label>
+        <label>File pattern
+            <input class="mono" @bind="_filePattern" @bind:event="oninput" @bind:after="Retest" placeholder="*.log" />
+        </label>
+    </div>
+    <p class="muted small">Save this as <code>source.json</code> on the monitored server and run, from an elevated prompt:
+        <code>syslense-agent applog-add --file source.json</code>. The agent checks the definition again, adds it to its
+        configuration and starts reading within a minute. Check it there with <code>syslense-agent applog-test --source @(string.IsNullOrWhiteSpace(_name) ? "<name>" : _name)</code>.</p>
+    <pre class="wiz-json">@_json</pre>
+</section>
+
+@code {
+    private static readonly string[] s_jsonRoles = ["timestamp", "level", "message", "exception"];
+
+    private string? _sample;
+    private string _preset = "Generic";
+    private string _format = string.Empty;
+    private string? _pattern;
+    private string? _timestampFormats;
+    private string? _timeZone;
+    private string _minLevel = string.Empty;
+    private bool _multiline = true;
+    private readonly Dictionary<string, string> _fields = new(StringComparer.OrdinalIgnoreCase);
+    private readonly List<AppLogJobOptions> _jobs = [];
+    private readonly List<AppLogEventRuleOptions> _events = [];
+    private string? _name;
+    private string? _folder;
+    private string? _filePattern;
+    private IReadOnlyList<(string Preset, double Share)>? _detected;
+    private LogSourceTestResult? _result;
+    private string _json = string.Empty;
+
+    protected override void OnInitialized() => Retest();
+
+    private AppLogSourceOptions Draft()
+    {
+        var o = new AppLogSourceOptions
+        {
+            Name = string.IsNullOrWhiteSpace(_name) ? "MyApp" : _name.Trim(),
+            Folder = string.IsNullOrWhiteSpace(_folder) ? @"D:\Logs\MyApp" : _folder.Trim(),
+            FilePattern = string.IsNullOrWhiteSpace(_filePattern) ? "*.log" : _filePattern.Trim(),
+            Preset = Blank(_preset),
+            Format = Blank(_format),
+            Pattern = Blank(_pattern),
+            TimeZone = Blank(_timeZone),
+            MinLevel = Blank(_minLevel),
+            Multiline = _multiline ? null : false,
+        };
+        foreach (var f in (_timestampFormats ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            o.TimestampFormats.Add(f);
+        }
+
+        foreach (var (role, property) in _fields.Where(kv => !string.IsNullOrWhiteSpace(kv.Value)))
+        {
+            o.Fields[role] = property.Trim();
+        }
+
+        foreach (var j in _jobs.Where(j => !string.IsNullOrWhiteSpace(j.Name)))
+        {
+            o.Jobs.Add(new AppLogJobOptions { Name = j.Name.Trim(), Start = Blank(j.Start), End = Blank(j.End), Failed = Blank(j.Failed) });
+        }
+
+        foreach (var e in _events.Where(e => !string.IsNullOrWhiteSpace(e.Name) && !string.IsNullOrWhiteSpace(e.Pattern)))
+        {
+            o.Events.Add(new AppLogEventRuleOptions { Name = e.Name.Trim(), Pattern = e.Pattern, Level = Blank(e.Level) });
+        }
+
+        return o;
+    }
+
+    private void Retest()
+    {
+        var draft = Draft();
+        _json = LogSourceWizard.ToJson(draft);
+        _result = string.IsNullOrWhiteSpace(_sample) ? null : LogSourceWizard.Test(draft, _sample);
+    }
+
+    private void Detect()
+    {
+        _detected = AppLogFormat.Detect(LogSourceWizard.SampleLines(_sample), Blank(_timeZone));
+        if (_detected.Count > 0)
+        {
+            _preset = _detected[0].Preset;
+            _format = string.Empty;
+            _pattern = null;
+        }
+
+        Retest();
+    }
+
+    private void SetField(string role, string? value)
+    {
+        _fields[role] = value ?? string.Empty;
+        Retest();
+    }
+
+    private void AddJob() => _jobs.Add(new AppLogJobOptions());
+
+    private void AddEvent() => _events.Add(new AppLogEventRuleOptions());
+
+    private void Remove(AppLogJobOptions j)
+    {
+        _jobs.Remove(j);
+        Retest();
+    }
+
+    private void Remove(AppLogEventRuleOptions e)
+    {
+        _events.Remove(e);
+        Retest();
+    }
+
+    private static string? Blank(string? s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();
+
+    private static string Utc(DateTime? t) => t is { } v ? v.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture) : "–";
+}

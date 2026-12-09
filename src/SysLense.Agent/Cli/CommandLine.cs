@@ -19,10 +19,18 @@ internal static class CommandLine
     private static readonly Dictionary<string, CommandDef> s_commands = new(StringComparer.OrdinalIgnoreCase)
     {
         ["run"] = new(new HashSet<string>(), new HashSet<string>()),
-        ["install"] = new(new HashSet<string> { "server-subnet", "port", "bind" }, new HashSet<string> { "new-api-key" }),
+        ["install"] = new(new HashSet<string> { "port" }, new HashSet<string> { "new-api-key" }),
         ["uninstall"] = new(new HashSet<string>(), new HashSet<string> { "purge" }),
         ["status"] = new(new HashSet<string>(), new HashSet<string>()),
         ["api-key"] = new(new HashSet<string>(), new HashSet<string>()),
+        ["sql-setup"] = new(new HashSet<string> { "login" }, new HashSet<string> { "sql-login" }),
+        ["sql-add"] = new(new HashSet<string> { "name", "server", "auth", "user", "encrypt" }, new HashSet<string> { "password-stdin", "trust-server-certificate" }),
+        ["sql-remove"] = new(new HashSet<string> { "name" }, new HashSet<string>()),
+        ["sql-list"] = new(new HashSet<string>(), new HashSet<string>()),
+        ["sql-test"] = new(new HashSet<string> { "name" }, new HashSet<string>()),
+        ["applog-test"] = new(new HashSet<string> { "source", "file", "show" }, new HashSet<string>()),
+        ["applog-add"] = new(new HashSet<string> { "file" }, new HashSet<string>()),
+        ["applog-remove"] = new(new HashSet<string> { "name" }, new HashSet<string>()),
         ["help"] = new(new HashSet<string>(), new HashSet<string>()),
     };
 
@@ -31,13 +39,30 @@ internal static class CommandLine
 
         Usage:
           syslense-agent [run] [host options]     Run the agent (also how the Windows service starts it).
-          syslense-agent install --server-subnet <cidr> [--port <n>] [--bind <ip>] [--new-api-key]
-                                                  Create/update the service, TLS certificate, API key,
-                                                  configuration and LAN-only firewall rule. Requires elevation.
+          syslense-agent install [--port <n>] [--new-api-key]
+                                                  Create/update the service, TLS certificate, API key and
+                                                  configuration. The API listens on this server only (127.0.0.1);
+                                                  the SysLense App here connects by itself. Requires elevation.
           syslense-agent status                   Show service, configuration and buffer status.
-          syslense-agent api-key                  Generate a new API key (old key stops working). Requires elevation.
-          syslense-agent uninstall [--purge]      Remove the service and firewall rule; --purge also deletes the
-                                                  certificate and %ProgramData%\SysLense. Requires elevation.
+          syslense-agent api-key                  Replace the API key (the App picks up the new one). Requires elevation.
+          syslense-agent uninstall [--purge]      Remove the service; --purge also deletes the certificate and
+                                                  %ProgramData%\SysLense. Requires elevation.
+          syslense-agent sql-setup [--login <name>] [--sql-login]
+                                                  Print the T-SQL that creates the read-only monitoring login
+                                                  (default NT SERVICE\SysLenseAgent). Review and run it yourself.
+          syslense-agent sql-add --name <n> --server <tcp:host,port | host\inst | np:pipe>
+                                 [--auth windows|sql --user <login> --password-stdin]
+                                 [--encrypt optional|mandatory|strict] [--trust-server-certificate]
+                                                  Monitor a SQL Server instance. Requires elevation.
+          syslense-agent sql-remove --name <n>    Stop monitoring a configured instance. Requires elevation.
+          syslense-agent sql-list                 List configured and discovered instances.
+          syslense-agent sql-test [--name <n>]    Connect (as the current user) and check permissions.
+          syslense-agent applog-test --source <name> [--file <path>] [--show <n>]
+                                                  Show how a custom log source reads its newest file (or --file).
+          syslense-agent applog-add [--file <source.json>]
+                                                  Add or replace a custom log source from a JSON definition
+                                                  (e.g. from the Server's log source wizard; stdin if no --file).
+          syslense-agent applog-remove --name <n> Remove a custom log source.
           syslense-agent help                     Show this help.
         """;
 
