@@ -133,28 +133,11 @@ internal sealed class AgentOptionsValidator : IValidateOptions<AgentOptions>
         var sourceNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var s in al.Sources)
         {
-            var prefix = $"SysLense:Collectors:AppLogs:Sources '{s.Name}'";
-            if (string.IsNullOrWhiteSpace(s.Name) || s.Name.Length > 64 || !sourceNames.Add(s.Name))
+            errors.AddRange(AppLogSourceRules.Validate(s));
+            if (AppLogSourceRules.IsValidName(s.Name) && !sourceNames.Add(s.Name))
             {
-                errors.Add($"SysLense:Collectors:AppLogs:Sources: every source needs a unique Name of at most 64 characters ('{s.Name}').");
+                errors.Add($"SysLense:Collectors:AppLogs:Sources: every source needs a unique Name of at most {AppLogSourceRules.MaxNameLength} characters ('{s.Name}').");
             }
-
-            if (string.IsNullOrWhiteSpace(s.Folder))
-            {
-                errors.Add($"{prefix}: Folder is required.");
-            }
-
-            if (string.IsNullOrWhiteSpace(s.FilePattern) || s.FilePattern.IndexOfAny(['\\', '/']) >= 0)
-            {
-                errors.Add($"{prefix}: FilePattern must be a file name pattern such as *.log (no folders).");
-            }
-
-            if (AppLogFormat.Validate(s) is { } formatError)
-            {
-                errors.Add($"{prefix}: {formatError}");
-            }
-
-            Regexes($"Collectors:AppLogs:Sources '{s.Name}':Redact", s.Redact);
         }
 
         var st = c.ScheduledTasks;

@@ -235,5 +235,5 @@ internal sealed class SiteLogTail
         site.Id, site.Name, site.LogDirectory, site.LogFormat, site.LoggingEnabled, site.ConfiguredFields,
         tail?.ObservedFields ?? [], tail?.MissingUseful(site.ConfiguredFields) ?? IisConfigReader.MissingUseful([.. site.ConfiguredFields]),
         tail?.CurrentFile, tail?.LastLogWriteUtc, tail?.BytesBehind, tail?.LinesParsed ?? 0, tail?.LinesRejected ?? 0,
-        site.Problem ?? problem);
+        site.Problem ?? problem, site.Bindings, site.RequestFiltering);
 }

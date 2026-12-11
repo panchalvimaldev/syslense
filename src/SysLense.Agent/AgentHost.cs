@@ -35,6 +35,7 @@ internal static partial class AgentHost
 
         builder.Services.AddOptions<AgentOptions>().Bind(section);
         builder.Services.AddSingleton<IValidateOptions<AgentOptions>, AgentOptionsValidator>();
+        builder.Services.AddSingleton(sp => new LiveAgentOptions(section, options, sp.GetRequiredService<ILogger<LiveAgentOptions>>()));
 
         var dataDirectory = AgentPaths.ResolveDataDirectory(options);
         AddAgentServices(builder.Services, options, dataDirectory);

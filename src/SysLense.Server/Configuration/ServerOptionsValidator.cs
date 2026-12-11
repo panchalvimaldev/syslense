@@ -41,6 +41,7 @@ internal sealed class ServerOptionsValidator : IValidateOptions<ServerOptions>
         Range("Ingest:RequestTimeoutSeconds", o.Ingest.RequestTimeoutSeconds, 5, 600);
         Range("Retention:Days", o.Retention.Days, 1, 3650);
         Range("Retention:IntervalHours", o.Retention.IntervalHours, 1, 168);
+        Range("Retention:MaxSizeMb", o.Retention.MaxSizeMb, 64, 1024 * 1024);
         Range("Storage:MemoryLimitMb", o.Storage.MemoryLimitMb, 128, 1024 * 1024);
         Range("Storage:Threads", o.Storage.Threads, 0, 256);
 

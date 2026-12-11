@@ -248,7 +248,7 @@ public sealed class AppLogCollectorTests : IDisposable
     public void Dispose() => _dir.Dispose();
 
     private AppLogCollector Collector(FakeBatchStore store, Action<AppLogSourceOptions>? configure = null) =>
-        new(store, TestOptions.Create(o =>
+        new(store, TestOptions.Live(o =>
         {
             var source = new AppLogSourceOptions { Name = "App", Folder = _dir.Path, TimeZone = "UTC", Preset = "Generic" };
             configure?.Invoke(source);
@@ -328,10 +328,10 @@ public sealed class AppLogCollectorTests : IDisposable
     }
 
     [Fact]
-    public void WithoutEnabledSources_TheCollectorIsOff()
+    public void TheCollectorRuns_EvenWithoutSources_SoAFirstSourceSavedLaterIsRead()
     {
-        new AppLogCollector(new FakeBatchStore(), TestOptions.Create()).Enabled.Should().BeFalse();
-        Collector(new FakeBatchStore(), s => s.Enabled = false).Enabled.Should().BeFalse();
-        Collector(new FakeBatchStore()).Enabled.Should().BeTrue();
+        new AppLogCollector(new FakeBatchStore(), TestOptions.Live()).Enabled.Should().BeTrue("sources can be saved while the service runs");
+        Collector(new FakeBatchStore(), s => s.Enabled = false).Enabled.Should().BeTrue();
+        new AppLogCollector(new FakeBatchStore(), TestOptions.Live(o => o.Collectors.AppLogs.Enabled = false)).Enabled.Should().BeFalse();
     }
 }

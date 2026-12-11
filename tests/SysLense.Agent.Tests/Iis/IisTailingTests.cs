@@ -87,6 +87,11 @@ public sealed class LogFileReaderTests : IDisposable
 }
 
 /// <summary>Fixture timeline: W3SVC2 has 2025-11-25 (two #Fields blocks) and 2025-11-26 (two lines at 00:00).</summary>
+/// <summary>Runs alone in this assembly: <see cref="ParsesAHundredThousandLines_Quickly"/> measures the process's CPU time.</summary>
+[CollectionDefinition(nameof(CpuTimed), DisableParallelization = true)]
+public sealed class CpuTimed;
+
+[Collection(nameof(CpuTimed))]
 public sealed class SiteLogTailTests : IDisposable
 {
     internal static readonly DateTime Now = new(2025, 11, 26, 1, 0, 0, DateTimeKind.Utc);
@@ -286,14 +291,16 @@ public sealed class SiteLogTailTests : IDisposable
             File.Delete(f);
         }
 
+        // CPU time, not wall-clock time: what the Agent's < 1% CPU target is about, and unaffected by other test
+        // processes competing for the CPU (wall time grew from 2 s to 14 s in a full parallel 'dotnet test').
         var tail = Tail();
-        var sw = Stopwatch.StartNew();
+        var cpu = Environment.CpuUsage.TotalTime;
         var pass = tail.Process(start.AddDays(1), Backfill, FlushDelay, 200_000, long.MaxValue);
-        sw.Stop();
+        cpu = Environment.CpuUsage.TotalTime - cpu;
 
         tail.LinesParsed.Should().Be(100_000);
         Total(pass.Output).Should().Be(100_000);
-        sw.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(10), "the agent must keep up with busy sites at < 1% CPU");
+        cpu.Should().BeLessThan(TimeSpan.FromSeconds(10), "the agent must keep up with busy sites at < 1% CPU");
     }
 }
 

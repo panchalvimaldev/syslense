@@ -1,3 +1,4 @@
+using Microsoft.Data.SqlClient;
 using SysLense.Agent.Collectors;
 using SysLense.Agent.Configuration;
 using SysLense.Agent.Sql;
@@ -57,20 +58,56 @@ public class SqlReaderIntegrationTests(LocalDbFixture db) : IClassFixture<LocalD
     public async Task PlanCache_AndStatementTexts_AreRedacted()
     {
         await ProbeAsync();
-        // Other fixtures create and drop databases in parallel, which can flush LocalDB's plan cache: re-seed it just before reading.
-        for (var i = 1; i <= 3; i++)
-        {
-            await db.ExecAsync(db.Database, $"SELECT COUNT(*) FROM dbo.Orders WHERE CustomerId = {i} AND Note = N'customer {i}';");
-        }
 
-        var snapshot = await _reader.ReadPlanCacheAsync(db.Target, 500, Ct);
-        snapshot.Rows.Should().NotBeEmpty();
-        var ours = snapshot.Rows.Take(200).ToList(); // Entries can be evicted between the two reads (text then null).
-        var texts = await _reader.ReadStatementTextsAsync(db.Target, ours, Ct);
-        texts.Should().HaveCount(ours.Count);
-        var deltas = ours.Select(r => new PlanCacheDelta(r.QueryHash, r.PlanHash, r, r.Executions, 1, 1, 1, 0, 0, 0)).ToList();
-        SqlMapping.FromPlanCache(deltas, texts).Where(q => q.Text is not null).Should().NotBeEmpty()
-            .And.OnlyContain(q => !q.Text!.Contains("customer 1", StringComparison.Ordinal));
+        // The plan cache is volatile: under memory pressure SQL Server evicts unused plans within a second (seen on LocalDB on a
+        // machine low on free RAM, which made this test flaky). A plan whose batch is still executing is in use and is never
+        // evicted, so the seeded statement runs in a batch that then waits until the reads are done. GROUP BY keeps the statement
+        // out of simple parameterization, so its statistics belong to that batch plan.
+        await using var holder = await db.OpenAsync(db.Database);
+        using var release = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        await using var hold = new SqlCommand(
+            "SELECT CustomerId, COUNT(*) FROM dbo.Orders WHERE CustomerId = 1 AND Note = N'customer 1' GROUP BY CustomerId; WAITFOR DELAY '00:02:00';",
+            holder) { CommandTimeout = 0 };
+        var running = hold.ExecuteNonQueryAsync(release.Token);
+        try
+        {
+            await WaitUntilWaitingAsync(holder.ServerProcessId);
+
+            var snapshot = await _reader.ReadPlanCacheAsync(db.Target, 500, Ct);
+            var texts = await _reader.ReadStatementTextsAsync(db.Target, snapshot.Rows, Ct);
+            texts.Should().HaveCount(snapshot.Rows.Count);
+            var deltas = snapshot.Rows.Select(r => new PlanCacheDelta(r.QueryHash, r.PlanHash, r, r.Executions, 1, 1, 1, 0, 0, 0)).ToList();
+            var queries = SqlMapping.FromPlanCache(deltas, texts).Where(q => q.Text is not null).ToList();
+
+            queries.Should().Contain(q => q.Text!.Contains("FROM dbo.Orders WHERE CustomerId", StringComparison.Ordinal), "the held plan cannot be evicted");
+            queries.Should().OnlyContain(q => !q.Text!.Contains("customer 1", StringComparison.Ordinal));
+        }
+        finally
+        {
+            await release.CancelAsync();
+            try
+            {
+                await running;
+            }
+            catch (Exception ex) when (ex is SqlException or OperationCanceledException)
+            {
+                // Expected: the waiting batch is cancelled.
+            }
+        }
+    }
+
+    /// <summary>Waits (up to 30 s) until the given session reached the WAITFOR, i.e. the statement before it has completed.</summary>
+    private async Task WaitUntilWaitingAsync(int sessionId)
+    {
+        await using var c = await db.OpenAsync("master");
+        await using var cmd = new SqlCommand("SELECT command FROM sys.dm_exec_requests WHERE session_id = @id;", c);
+        cmd.Parameters.AddWithValue("@id", sessionId);
+        var deadline = DateTime.UtcNow.AddSeconds(30);
+        while ((await cmd.ExecuteScalarAsync(Ct)) as string is not "WAITFOR")
+        {
+            DateTime.UtcNow.Should().BeBefore(deadline, "the seeded statement should finish within seconds");
+            await Task.Delay(50, Ct);
+        }
     }
 
     [Fact]
@@ -128,6 +165,46 @@ public class SqlReaderIntegrationTests(LocalDbFixture db) : IClassFixture<LocalD
         var fragmentation = await _reader.ReadFragmentationAsync(db.Target, db.Database, 1, 131072, Ct);
         fragmentation.Should().Contain(f => f.Table == "Orders" && f.Mode == "LIMITED");
         fragmentation.Should().Contain(f => f.Table == "AuditHeap" && f.IndexId == 0 && f.Mode == "DETAILED" && f.ForwardedRecords > 0);
+    }
+
+    [Fact]
+    public async Task CommandLog_IsReadWhereItExists_FromTheCursor()
+    {
+        var p = await ProbeAsync();
+        var clock = new ServerClock(true, p.TzOffsetMinutes);
+        (await _reader.ReadCommandLogAsync(db.Target, clock, "tempdb", 0, DateTime.Now.AddDays(-1), 100, Ct)).Access.Should().Be(CommandLogAccess.Missing);
+
+        // The table as Ola Hallengren's maintenance solution creates it (synthetic rows).
+        await db.ExecAsync(db.Database, """
+            IF OBJECT_ID(N'dbo.CommandLog', N'U') IS NULL
+            BEGIN
+                CREATE TABLE dbo.CommandLog (ID int IDENTITY PRIMARY KEY, DatabaseName sysname NULL, SchemaName sysname NULL, ObjectName sysname NULL,
+                    ObjectType char(2) NULL, IndexName sysname NULL, IndexType tinyint NULL, StatisticsName sysname NULL, PartitionNumber int NULL,
+                    ExtendedInfo xml NULL, Command nvarchar(max) NOT NULL, CommandType nvarchar(60) NOT NULL, StartTime datetime2(7) NOT NULL,
+                    EndTime datetime2(7) NULL, ErrorNumber int NULL, ErrorMessage nvarchar(max) NULL);
+                INSERT dbo.CommandLog (DatabaseName, SchemaName, ObjectName, IndexName, ExtendedInfo, Command, CommandType, StartTime, EndTime, ErrorNumber)
+                VALUES (N'SalesDemo', N'dbo', N'Orders', N'IX_Orders_Customer',
+                        N'<ExtendedInfo><PageCount>1200</PageCount><Fragmentation>42.5</Fragmentation></ExtendedInfo>',
+                        N'ALTER INDEX [IX_Orders_Customer] ON [SalesDemo].[dbo].[Orders] REBUILD WITH (ONLINE = OFF)', N'ALTER_INDEX',
+                        DATEADD(MINUTE, -30, SYSDATETIME()), DATEADD(MINUTE, -28, SYSDATETIME()), 0),
+                       (N'SalesDemo', N'dbo', N'Orders', NULL, NULL, N'UPDATE STATISTICS [SalesDemo].[dbo].[Orders]', N'UPDATE_STATISTICS',
+                        DATEADD(MINUTE, -27, SYSDATETIME()), NULL, NULL);
+            END
+            """);
+
+        var all = await _reader.ReadCommandLogAsync(db.Target, clock, db.Database, 0, DateTime.Now.AddDays(-1), 100, Ct);
+        all.Access.Should().Be(CommandLogAccess.Readable);
+        all.Commands.Should().HaveCount(2);
+        var rebuild = all.Commands[0];
+        rebuild.Operation.Should().Be("REBUILD");
+        rebuild.PageCount.Should().Be(1200);
+        rebuild.FragmentationPct.Should().Be(42.5);
+        rebuild.StartUtc.Should().BeCloseTo(DateTime.UtcNow.AddMinutes(-30), TimeSpan.FromMinutes(2));
+        (rebuild.EndUtc - rebuild.StartUtc).Should().BeCloseTo(TimeSpan.FromMinutes(2), TimeSpan.FromSeconds(1));
+        all.Commands[1].Should().Match<SysLense.Contracts.Payloads.SqlMaintenanceCommand>(c => c.CommandType == "UPDATE_STATISTICS" && c.EndUtc == null && c.Operation == null);
+
+        (await _reader.ReadCommandLogAsync(db.Target, clock, db.Database, all.Commands[0].Id, DateTime.Now.AddDays(-1), 100, Ct)).Commands
+            .Should().ContainSingle().Which.Id.Should().Be(all.Commands[1].Id);
     }
 
     [Fact]

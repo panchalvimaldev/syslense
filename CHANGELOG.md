@@ -5,6 +5,141 @@ versions follow SemVer once releases start.
 
 ## [Unreleased]
 
+### Phase T — Toolbox (2026-12-11)
+
+The 20 read-only checks of SPEC §5, with tests on synthetic data, and a hidden developer page to run them.
+Details: D-092 to D-094.
+
+#### Added
+- **Toolbox contract** (`SysLense.Core/Toolbox`): `ICheck` (name, description, typed parameters), `CheckRequest`,
+  and `CheckResult` (summary, data, notes, or `available: false` with a reason). Limits: window 24 h by default
+  and 45 days at most; lists of 10 by default and 100 at most.
+- **Pure helpers in Core, unit-tested:** avg / p95 / peak statistics; worst minutes, worst periods and
+  page-life drops; gaps in collected data; scanner path classes (backup/archive, hidden files, admin pages);
+  risky file extensions not filtered; temporary-looking index names; overlapping runs; the support-date table
+  for Windows Server and SQL Server; the SQL Server settings review.
+- **The 20 checks** (`SysLense.Server/Toolbox`): `server_overview`, `resource_summary`, `find_spikes`,
+  `iis_traffic`, `iis_requests_window`, `iis_scanners`, `iis_config`, `sql_memory`, `sql_top_queries`,
+  `sql_running_samples`, `sql_jobs`, `sql_backups`, `sql_index_usage`, `sql_index_maintenance`, `sql_heaps`,
+  `sql_config`, `windows_events`, `scheduled_tasks`, `custom_log`, `end_of_support`. Each reads the App's store
+  only. A check that fails or runs over 30 s reports "not available" with the reason; it never throws.
+- **Developer page `/dev/toolbox`** (not in the menu): pick a check, set its parameters, run it, and see the
+  summary, notes and JSON output. Parameters are in the URL, so a run can be repeated by its link.
+- **Agent: IIS bindings and request filtering.** The sites snapshot now carries each site's bindings and the
+  file extensions that request filtering denies or allows (from `applicationHost.config`, the server-wide
+  section merged with the site's `<location>`).
+- **Agent: index maintenance log.** Where Ola Hallengren's `dbo.CommandLog` exists (default: `master` and
+  `msdb`; setting `Collectors:Sql:CommandLogDatabases`), new rows are read on the backups cadence from a
+  cursor (new batch kind `sql.commandlog`). A table the login cannot read is reported once; the check then
+  falls back to SQL Agent job history.
+- **`sql-setup` script:** grants SELECT on `dbo.CommandLog` where it exists (master, msdb, each user database).
+  Re-run the script on existing installations to allow it.
+- **App store:** table `sql_commandlog` (metrics retention) and a SELECT-only read helper for the checks.
+
+#### Changed
+- The `SqlCommand` payload record is named `SqlMaintenanceCommand` (it clashed with SqlClient's `SqlCommand`).
+- Stale "MCP server / Core/AI" comment in `SysLense.Server.csproj` corrected.
+
+#### Deviations from the plan
+- Bindings, request filtering and CommandLog are **collected continuously** by the Agent rather than read on
+  demand (STATUS §5 said "on demand"). This follows decision Q2 (continuous reading, on demand only for gaps)
+  and needs no new Agent API (D-094).
+- `custom_log`: `source` is optional; without it the check lists the sources with their counts.
+- `find_spikes` with `metric=ple` reports the sharpest drops per instance (a high page life is good).
+  `network` has no fixed threshold: busy periods are those at or above the window's own p95.
+- `scheduled_tasks` takes no window (SPEC §5); it adds run counts for the last 7 days.
+- `iis_config` reads `applicationHost.config` only; a site's own `web.config` filtering is not included
+  (said in the check's notes).
+- `sql_heaps` never scans: it uses the collector's weekly, size-limited scan.
+
+### Phase M2 — Reshape (2026-12-11)
+
+Applies the approved M1 inventory and the decisions on its open questions (Q1–Q4). Details: D-083 to D-091.
+
+#### Fixed
+- **The build:** `Microsoft.Bcl.Cryptography` is pinned to 10.0.16 (advisory GHSA-jhxf-6qff-p2jg, D-083).
+  Warnings are still errors and there is no `NoWarn`. `dotnet list package --vulnerable --include-transitive`:
+  before, Agent, Agent.Tests and Server.Tests listed `Microsoft.Bcl.Cryptography` 10.0.15 (High); now, no project
+  has a vulnerable package.
+- **The flaky `PlanCache_AndStatementTexts_AreRedacted` test** (D-084). Root cause: SQL Server evicts unused plans
+  under memory pressure, and the test read the cache after its query had finished. The test now holds the plan
+  in use (the query runs in a batch that waits) while it reads. The LocalDB fixture also turns `AUTO_CLOSE` off.
+  There is no retry and no skip. The whole Agent test assembly passed 20 runs in a row.
+- **Agent: custom log sources now really reload while running.** The log collector read its settings only once
+  at start. An invalid `agent.json` change would also have made the options monitor throw. The collector also
+  started only if a source existed at start.
+- **Test runs no longer send telemetry** (D-091). Under `dotnet test`, the test platform's telemetry extension
+  sent usage data to Azure from the test process. The new no-outbound test caught it. `tests/Directory.Build.targets`
+  unregisters the extension.
+- **`ParsesAHundredThousandLines_Quickly` measures CPU time, not wall-clock time** (D-091). It failed at 14 s
+  (2 s alone) while other test processes loaded the CPU. Its limit is unchanged.
+
+#### Added
+- **Settings saves custom log sources into the Agent's `agent.json`** (Q4, D-086): **Save** and **Remove**,
+  validated with the Agent's own rules (`AppLogSourceRules`, new in `SysLense.Core`). Only the sources change;
+  the file is replaced in one step with an Administrators + SYSTEM-only ACL.
+- **The Agent validates `agent.json` on reload** (`LiveAgentOptions`). An invalid change is rejected: the
+  previous settings stay in effect, the errors are logged, and the `applogs` collector shows as degraded until
+  the file is fixed.
+- **Size cap for the App's store:** `Retention:MaxSizeMb` = 2048 (D-088). The oldest whole days are deleted
+  until the data fits; the most recent day is always kept.
+- **Overview:** the last 24 hours as charts (CPU, memory, SQL Server memory, page life expectancy, disk latency,
+  IIS requests/s), and a "latest health check" placeholder.
+- **Health check page** (placeholder until Phase H) and **Settings page**: log sources, SQL Server setup
+  pointers, data kept, and a placeholder for business hours, thresholds and notes.
+- **Guard tests:**
+  - `NoCustomerNamesTests` also forbids `BackupTool` and `/api/sync/v2`;
+  - `NoOutboundConnectionsTests` (SPEC §11.3, D-090) runs the real Agent (every collector, pull API on
+    loopback HTTPS) and the real App (puller, store, the three pages), records every socket connect, DNS lookup
+    and HTTP request, and fails on any target outside this machine.
+- Tests for `AgentConfigWriter`, `LiveAgentOptions`, the size cap, `Retention:MaxSizeMb`, the three pages, and
+  the data of the kept Requests / SQL / Events / Timeline queries (now tested on the queries themselves).
+- `docs/STATUS.md`: the decisions, the advisory, the flaky-test root cause and the measured footprint.
+
+#### Changed
+- **The UI has three pages:** Overview, Health check and Settings (D-089). The log source wizard is now the log
+  source editor in Settings. Overview hints are plain text: the pages they linked to are gone.
+- `Collectors:Sql:LongRunningMs` defaults to 500 ms instead of 1000 (Q3, D-085).
+- The timeline chart has hover only (no drag-to-zoom).
+- Docs: README, SERVER.md, AGENT.md, DECISIONS (D-073 is marked as changed by D-086; D-079's deferred size cap
+  is done).
+
+#### Removed
+- `SysLense.AI` and `SysLense.AI.Tests` (no built-in AI).
+- The Timeline, Requests, SQL Server and Events & logs pages; `RequestTable`, `SampleTable`, `Sparkline`,
+  `TimeRangeQuery`; the sparkline queries (`MergeMax`, `MergeSum`, `DefaultRangeAsync`); and their UI tests.
+  The queries behind the removed pages stay for the Toolbox checks (Phase T).
+
+#### Deviations
+- **Windows sign-in is not in M2.** It comes in Phase H, as decided. The UI binds to 127.0.0.1 by default, as
+  before.
+- **The "no outbound connections" test covers collection and pull only.** The health check does not exist yet;
+  it joins the test in Phase H.
+- **Footprint was measured for the Agent only,** on the development machine (IIS and SQL Express present, little
+  load), for 20 minutes rather than an hour: 0.15% CPU, 98 MB average / 112 MB peak working set, so both targets
+  are met. See STATUS.md §0.1. Measuring on real IIS +
+  SQL Server machines for 7 days is part of Phase R (SPEC §10).
+- **The .NET runtime on this machine (10.0.12) is itself covered by the same advisory.** That is fixed by
+  installing runtime/SDK 10.0.16 or later, which is a machine action, not a code change.
+
+### Phase M1 — Inventory (2026-12-11)
+
+The design changed after Phase 5 (SPEC v3, §10). This phase changes no code.
+
+#### Added
+- `docs/STATUS.md`:
+  - everything that exists after Phases 0–5.1, how complete and tested each part is, and a proposed
+    Keep / Adapt / Park / Delete verdict for each;
+  - how the existing collectors map to the Collector (SPEC §4) and to the Toolbox checks (SPEC §5);
+  - risks, four open questions, and the proposed Phase M2 work list.
+
+#### Known issues (recorded, not fixed: no code changes in M1)
+- **The Release build fails on restore.** NuGet reports a new high-severity advisory (GHSA-jhxf-6qff-p2jg) for
+  `Microsoft.Bcl.Cryptography` 10.0.15, which comes in through `Microsoft.Data.SqlClient` 8.0.0. Warnings are
+  errors. The fix is the first step of M2.
+- `SqlReaderIntegrationTests.PlanCache_AndStatementTexts_AreRedacted` fails intermittently: the LocalDB plan
+  cache is sometimes empty.
+
 ### Phase 5.1 — Simplification (2026-12-09)
 
 The spec was simplified after Phase 5 (SPEC §11, Phase 5.1). Both services now run on the same server, and

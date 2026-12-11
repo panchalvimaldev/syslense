@@ -1,0 +1,12 @@
+<Project>
+  <!--
+    No test run phones home (AGENTS.md: no outbound connections, no telemetry). xunit v3 runs on
+    Microsoft.Testing.Platform, whose telemetry extension sends usage data to Azure from inside the test process
+    when started by 'dotnet test'. NoOutboundConnectionsTests records every connection the test process makes, so
+    it caught this (D-090). Removing the extension's builder hook leaves it unregistered. This file is a .targets
+    file because package props are imported after Directory.Build.props.
+  -->
+  <ItemGroup>
+    <TestingPlatformBuilderHook Remove="98058041-B5B6-4A75-9834-58E6DF796A22" />
+  </ItemGroup>
+</Project>

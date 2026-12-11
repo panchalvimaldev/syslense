@@ -129,7 +129,34 @@ internal sealed class SqlInventoryCollector(SqlInstanceRegistry registry, ISqlRe
 
             s.BackupsUtc = now;
         }
+
+        if (Due(s.CommandLogUtc, now, TimeSpan.FromMinutes(o.BackupsMinutes)))
+        {
+            var databases = o.CommandLogDatabases.Count > 0 ? (IEnumerable<string>)o.CommandLogDatabases : SqlCollectorOptions.DefaultCommandLogDatabases;
+            foreach (var database in databases.Distinct(StringComparer.OrdinalIgnoreCase))
+            {
+                var key = CommandLogCursorKey(target.Name, database);
+                var since = await CursorAsync(key, cancellationToken).ConfigureAwait(false);
+                var read = await reader.ReadCommandLogAsync(target, clock, database, since, ServerLocal(now - BackupsBackfill, probe), MaxRowsPerRun,
+                    cancellationToken).ConfigureAwait(false);
+                if (read.Access == CommandLogAccess.NoPermission)
+                {
+                    ReportOnce(context, s, "commandlog:" + database,
+                        $"{target.Name}: dbo.CommandLog in [{database}] cannot be read; index maintenance history comes from job history only. Re-run the sql-setup script.");
+                }
+                else if (read.Commands.Count > 0)
+                {
+                    batches.Add(SqlActivityCollector.Pending(BatchKinds.SqlCommandLog, now, new SqlCommandLogPayload(target.Name, database, read.Commands),
+                        ContractsJsonContext.Default.SqlCommandLogPayload));
+                    state[key] = read.Commands.Max(c => c.Id).ToString(CultureInfo.InvariantCulture);
+                }
+            }
+
+            s.CommandLogUtc = now;
+        }
     }
+
+    internal static string CommandLogCursorKey(string instance, string database) => $"sql.{instance}.commandlog.{database}.cursor";
 
     private async Task<long> CursorAsync(string key, CancellationToken cancellationToken)
     {
@@ -157,6 +184,7 @@ internal sealed class SqlInventoryCollector(SqlInstanceRegistry registry, ISqlRe
         public DateTime? JobsSentUtc { get; set; }
         public string? JobsSignature { get; set; }
         public DateTime? BackupsUtc { get; set; }
+        public DateTime? CommandLogUtc { get; set; }
         public HashSet<string> Reported { get; } = new(StringComparer.Ordinal);
     }
 }

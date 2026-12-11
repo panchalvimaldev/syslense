@@ -11,4 +11,7 @@ internal static class TestOptions
         configure?.Invoke(o);
         return Options.Create(o);
     }
+
+    /// <summary>Fixed settings for components that follow agent.json while running.</summary>
+    public static LiveAgentOptions Live(Action<AgentOptions>? configure = null) => LiveAgentOptions.Fixed(Create(configure).Value);
 }

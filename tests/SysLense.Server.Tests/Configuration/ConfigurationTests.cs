@@ -17,6 +17,7 @@ public class ServerOptionsValidatorTests
 
         ServerOptionsValidator.Validate(o).Should().BeEmpty();
         o.Retention.Days.Should().Be(45, "SPEC §4");
+        o.Retention.MaxSizeMb.Should().Be(2048, "SPEC §4: the store is size-capped as well");
         o.Agent.Enabled.Should().BeTrue();
         o.Agent.Url.Should().BeNull("the App finds the Agent on this server by itself");
     }
@@ -40,8 +41,9 @@ public class ServerOptionsValidatorTests
         o.Agent.CertificateThumbprint = "zz";
         o.Agent.PullIntervalSeconds = 1;
         o.Retention.Days = 0;
+        o.Retention.MaxSizeMb = 10;
 
-        ServerOptionsValidator.Validate(o).Should().HaveCount(4);
+        ServerOptionsValidator.Validate(o).Should().HaveCount(5);
     }
 
     [Theory]

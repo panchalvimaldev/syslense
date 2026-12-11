@@ -333,3 +333,32 @@ public sealed record SqlFragmentation(
     long PageCount,
     long? RecordCount,
     long? ForwardedRecords);
+
+/// <summary>
+/// Payload of <see cref="BatchKinds.SqlCommandLog"/>: index and statistics maintenance, integrity checks and backups
+/// logged by Ola Hallengren's Maintenance Solution in <c>dbo.CommandLog</c> (SPEC §5 <c>sql_index_maintenance</c>).
+/// </summary>
+/// <param name="Database">The database holding <c>dbo.CommandLog</c>.</param>
+public sealed record SqlCommandLogPayload(string Instance, string Database, IReadOnlyList<SqlMaintenanceCommand> Commands);
+
+/// <summary>One logged maintenance command. Times are UTC.</summary>
+/// <param name="Id">The <c>ID</c> column (the cursor).</param>
+/// <param name="CommandType">E.g. ALTER_INDEX, UPDATE_STATISTICS, DBCC_CHECKDB, BACKUP_DATABASE.</param>
+/// <param name="Operation">For ALTER_INDEX: REBUILD or REORGANIZE, taken from the command; otherwise null.</param>
+/// <param name="EndUtc">Null while the command runs (or if it was interrupted).</param>
+/// <param name="PageCount">From <c>ExtendedInfo</c>, for index commands.</param>
+/// <param name="FragmentationPct">From <c>ExtendedInfo</c>, for index commands.</param>
+public sealed record SqlMaintenanceCommand(
+    long Id,
+    string? DatabaseName,
+    string? SchemaName,
+    string? ObjectName,
+    string? IndexName,
+    string CommandType,
+    string? Operation,
+    DateTime StartUtc,
+    DateTime? EndUtc,
+    int? ErrorNumber,
+    string? ErrorMessage,
+    long? PageCount,
+    double? FragmentationPct);

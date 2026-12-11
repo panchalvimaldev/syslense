@@ -11,6 +11,7 @@ using SysLense.Server.Dashboard;
 using SysLense.Server.Ingest;
 using SysLense.Server.Security;
 using SysLense.Server.Storage;
+using SysLense.Server.Toolbox;
 
 namespace SysLense.Server.Hosting;
 
@@ -127,6 +128,7 @@ internal static partial class ServerHost
         services.AddHostedService(sp => sp.GetRequiredService<PullScheduler>());
         services.AddHostedService<RetentionService>();
         services.AddSingleton<DashboardQueries>();
+        services.AddToolbox();
     }
 
     /// <summary>

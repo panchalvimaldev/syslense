@@ -15,7 +15,7 @@ public sealed class NoCustomerNamesTests
     private static readonly string[] s_fixtureNames =
     [
         "TenantA", "TenantB", "TenantC", "SampleApp", "ExampleArchiver", "SyncWorker", "WebAppPool",
-        "/reports/detail", "/api/sync/v1",
+        "/reports/detail", "/api/sync/v1", "/api/sync/v2", "BackupTool",
     ];
 
     private static readonly string[] s_scannedExtensions = [".cs", ".razor", ".json", ".css", ".js", ".csproj", ".props", ".html", ".txt"];

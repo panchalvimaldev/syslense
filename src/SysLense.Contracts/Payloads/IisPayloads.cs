@@ -148,6 +148,8 @@ public sealed record IisSamplesPayload(IReadOnlyList<IisRequestSample> Samples);
 /// <param name="LinesParsed">Lines parsed since the agent started.</param>
 /// <param name="LinesRejected">Malformed lines since the agent started.</param>
 /// <param name="Problem">Why the site is not (fully) collected, if so.</param>
+/// <param name="Bindings">The site's bindings (protocol and ip:port:host), from applicationHost.config. Null from agents before Phase T.</param>
+/// <param name="RequestFiltering">File extension filtering in effect for the site (server level plus its location section). Null from agents before Phase T.</param>
 public sealed record IisSiteInfo(
     int SiteId,
     string Name,
@@ -162,7 +164,21 @@ public sealed record IisSiteInfo(
     long? BytesBehind,
     long LinesParsed,
     long LinesRejected,
-    string? Problem);
+    string? Problem,
+    IReadOnlyList<IisBinding>? Bindings = null,
+    IisRequestFiltering? RequestFiltering = null);
+
+/// <summary>One IIS binding. <paramref name="BindingInformation"/> is <c>ip:port:host</c>; <c>*</c> means all unassigned addresses.</summary>
+public sealed record IisBinding(string Protocol, string BindingInformation);
+
+/// <summary>
+/// Request filtering by file extension (<c>system.webServer/security/requestFiltering/fileExtensions</c>), as set in
+/// applicationHost.config. A site's own web.config can change it further; that file is not read.
+/// </summary>
+/// <param name="AllowUnlisted">False: only <paramref name="AllowedExtensions"/> are served.</param>
+/// <param name="DeniedExtensions">Extensions IIS refuses, lower case with the dot.</param>
+/// <param name="AllowedExtensions">Extensions explicitly allowed, lower case with the dot.</param>
+public sealed record IisRequestFiltering(bool AllowUnlisted, IReadOnlyList<string> DeniedExtensions, IReadOnlyList<string> AllowedExtensions);
 
 /// <summary>Payload of <see cref="BatchKinds.IisSites"/> (hourly and on change).</summary>
 /// <param name="TimestampUtc">When it was taken.</param>

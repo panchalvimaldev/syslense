@@ -21,6 +21,7 @@ internal sealed partial class IngestRows
     private readonly List<(string Instance, SqlBackup B)> _sqlBackups = [];
     private readonly List<(string Instance, SqlErrorLogEntry E)> _sqlErrorLog = [];
     private readonly List<(string Kind, string Instance, string? Database, DateTime Ts, string Json)> _sqlSnapshots = [];
+    private readonly List<(string Instance, string SourceDb, SqlMaintenanceCommand C)> _sqlCommandLog = [];
 
     private bool TryAddSql(BatchItem item)
     {
@@ -47,6 +48,10 @@ internal sealed partial class IngestRows
             case BatchKinds.SqlErrorLog:
                 var e = Read(item, ContractsJsonContext.Default.SqlErrorLogPayload);
                 _sqlErrorLog.AddRange(e.Entries.Select(x => (e.Instance, x)));
+                return true;
+            case BatchKinds.SqlCommandLog:
+                var cl = Read(item, ContractsJsonContext.Default.SqlCommandLogPayload);
+                _sqlCommandLog.AddRange(cl.Commands.Select(x => (cl.Instance, cl.Database, x)));
                 return true;
             case BatchKinds.SqlStatus:
                 Snapshot(item, "", null, Read(item, ContractsJsonContext.Default.SqlStatusPayload).TimestampUtc);
@@ -154,6 +159,18 @@ internal sealed partial class IngestRows
             {
                 a.CreateRow().AppendValue(agentId).AppendValue(instance).AppendValue((DateTime?)Utc(e.TimestampUtc)).AppendValue(e.Source)
                     .AppendValue(e.Category).AppendValue(e.ErrorNumber).AppendValue(e.Severity).AppendValue(e.Text).EndRow();
+            }
+        }
+
+        if (_sqlCommandLog.Count > 0)
+        {
+            using var a = conn.CreateAppender("sql_commandlog");
+            foreach (var (instance, sourceDb, c) in _sqlCommandLog)
+            {
+                a.CreateRow().AppendValue(agentId).AppendValue(instance).AppendValue(sourceDb).AppendValue((long?)c.Id).AppendValue(c.DatabaseName)
+                    .AppendValue(c.SchemaName).AppendValue(c.ObjectName).AppendValue(c.IndexName).AppendValue(c.CommandType).AppendValue(c.Operation)
+                    .AppendValue((DateTime?)Utc(c.StartUtc)).AppendValue(c.EndUtc is { } e ? Utc(e) : (DateTime?)null).AppendValue(c.ErrorNumber)
+                    .AppendValue(c.ErrorMessage).AppendValue(c.PageCount).AppendValue(c.FragmentationPct).EndRow();
             }
         }
 

@@ -34,7 +34,7 @@ else
             <article class="card">
                 <header class="card-head">
                     <div>
-                        <h2><a href="timeline">@card.Agent.Name</a></h2>
+                        <h2>@card.Agent.Name</h2>
                         <div class="muted small">@HostLine(card)</div>
                     </div>
                     <span class="chip state-@state.ToString().ToLowerInvariant()" title="@StateHelp(state)">@StateLabel(state)</span>
@@ -72,7 +72,7 @@ else
                     <ul class="warnings small">
                         @foreach (var a in card.IisAdvice)
                         {
-                            <li><a class="warn" href="requests">@a.Advice.RuleId</a> @a.Advice.Title</li>
+                            <li><span class="warn">@a.Advice.RuleId</span> @a.Advice.Title</li>
                         }
                     </ul>
                 }
@@ -82,11 +82,11 @@ else
                     <ul class="warnings small">
                         @foreach (var a in card.SqlAdvice)
                         {
-                            <li><a class="warn" href="@SqlLink(card, a.Instance)">@a.Advice.RuleId</a> @a.Advice.Title</li>
+                            <li><span class="warn">@a.Advice.RuleId</span> @a.Advice.Title</li>
                         }
                         @foreach (var p in card.SqlProblems)
                         {
-                            <li><a class="warn" href="@SqlLink(card, p.Instance)">SQL @p.Instance</a>
+                            <li><span class="warn">SQL @p.Instance</span>
                                 @(p.Connected ? "missing permissions: " + string.Join("; ", p.MissingPermissions) : "not readable: " + (p.Error ?? "unknown error"))</li>
                         }
                     </ul>
@@ -94,19 +94,18 @@ else
 
                 @if (card.Logs.Any)
                 {
-                    var events = "events?";
                     <ul class="warnings small">
                         @if (card.Logs.UnexpectedShutdowns > 0)
                         {
-                            <li><a class="warn" href="@($"{events}category=unexpected_shutdown&from={TimeRangeQuery.Format(Queries.NowUtc.AddDays(-7))}&to={TimeRangeQuery.Format(Queries.NowUtc)}")">@card.Logs.UnexpectedShutdowns unexpected shutdown(s)</a> in the last 7 days</li>
+                            <li><span class="warn">@card.Logs.UnexpectedShutdowns unexpected shutdown(s)</span> in the last 7 days</li>
                         }
                         @if (card.Logs.ErrorEvents > 0)
                         {
-                            <li><a class="warn" href="@($"{events}errors=1")">@Units.Count(card.Logs.ErrorEvents) error event(s)</a> in the Windows event log in the last 24 h</li>
+                            <li><span class="warn">@Units.Count(card.Logs.ErrorEvents) error event(s)</span> in the Windows event log in the last 24 h</li>
                         }
                         @foreach (var task in card.Logs.FailingTasks.Take(3))
                         {
-                            <li><a class="warn" href="events#tasks">Task @task.Path</a> last run failed: @(task.LastResultText ?? "unknown result")</li>
+                            <li><span class="warn">Task @task.Path</span> last run failed: @(task.LastResultText ?? "unknown result")</li>
                         }
                         @if (card.Logs.FailingTasks.Count > 3)
                         {
@@ -114,17 +113,10 @@ else
                         }
                         @foreach (var source in card.Logs.SourceProblems)
                         {
-                            <li><a class="warn" href="events#logs">Log @source.Name</a> @source.Problem</li>
+                            <li><span class="warn">Log @source.Name</span> @source.Problem</li>
                         }
                     </ul>
                 }
-
-                <div class="sparks">
-                    @foreach (var spark in card.Sparklines)
-                    {
-                        <Sparkline Data="spark" Range="card.SparklineRange" />
-                    }
-                </div>
 
                 <footer class="card-foot small">
                     @if (card.FullestVolume is { } v)
@@ -138,12 +130,33 @@ else
                     }
                 </footer>
             </article>
+
+            <article class="card">
+                <header class="card-head">
+                    <h2>Latest health check</h2>
+                </header>
+                <p class="muted small">No health check has been run yet. <a href="health-check">Health check</a> runs every check and
+                    explains what it finds.</p>
+            </article>
     </div>
+
+    <section class="overview-charts">
+        <h2>Last 24 hours</h2>
+        @if (_charts is { HasData: true } charts)
+        {
+            <TimelineChart Lanes="charts.Lanes" Range="charts.Range" Bucket="charts.Bucket" Zone="charts.Zone" />
+        }
+        else
+        {
+            <p class="muted">No data in the last 24 hours yet.</p>
+        }
+    </section>
 }
 
 @code {
     private static readonly TimeSpan s_refresh = TimeSpan.FromSeconds(30);
     private AgentCard? _card;
+    private TimelineModel? _charts;
     private DateTime? _loadedUtc;
     private string? _error;
     private Timer? _timer;
@@ -163,6 +176,7 @@ else
         try
         {
             _card = await Queries.GetOverviewAsync(CancellationToken.None);
+            _charts = await Queries.GetLast24HoursAsync(CancellationToken.None);
             _loadedUtc = Queries.NowUtc;
             _error = null;
         }
@@ -171,9 +185,6 @@ else
             _error = ex.Message;
         }
     }
-
-    private static string SqlLink(AgentCard card, string instance) =>
-        $"sql?instance={Uri.EscapeDataString(instance)}";
 
     private static string HostLine(AgentCard card)
     {

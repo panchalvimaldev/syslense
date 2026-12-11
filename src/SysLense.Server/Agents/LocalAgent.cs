@@ -31,10 +31,14 @@ internal static class LocalAgent
     /// <summary>What was read from agent.json.</summary>
     internal sealed record AgentFile(int Port, string? CertificateThumbprint, string? ApiKeyProtected, bool ApiEnabled);
 
+    /// <summary>The Agent's configuration file: SysLense:Agent:ConfigFile, else %ProgramData%\SysLense\agent.json.</summary>
+    public static string ConfigPath(LocalAgentOptions options) =>
+        string.IsNullOrWhiteSpace(options?.ConfigFile) ? LocalAgentLink.DefaultConfigFile : Environment.ExpandEnvironmentVariables(options.ConfigFile);
+
     public static LocalAgentStatus Resolve(LocalAgentOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
-        var path = string.IsNullOrWhiteSpace(options.ConfigFile) ? LocalAgentLink.DefaultConfigFile : Environment.ExpandEnvironmentVariables(options.ConfigFile);
+        var path = ConfigPath(options);
         var overridesComplete = !string.IsNullOrWhiteSpace(options.Url) && !string.IsNullOrWhiteSpace(options.CertificateThumbprint)
                                 && !string.IsNullOrWhiteSpace(options.ApiKeyProtected);
         var (file, error) = overridesComplete ? (null, null) : Read(path);

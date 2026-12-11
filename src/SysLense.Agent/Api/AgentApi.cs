@@ -1,7 +1,7 @@
 using System.Globalization;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.ResponseCompression;
-using Microsoft.Extensions.Options;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using SysLense.Agent.Configuration;
 using SysLense.Agent.Storage;
 using SysLense.Contracts;
@@ -15,6 +15,8 @@ internal static partial class AgentApi
 
     public static void AddAgentApi(this IServiceCollection services, AgentOptions options)
     {
+        // The host registers settings that follow agent.json; tests and other hosts get fixed ones.
+        services.TryAddSingleton(_ => LiveAgentOptions.Fixed(options));
         services.AddRateLimiter(o =>
         {
             o.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
@@ -83,7 +85,7 @@ internal static partial class AgentApi
     /// <summary>Requires the API key on every request.</summary>
     private static Task AuthenticateAsync(HttpContext context, Func<Task> next)
     {
-        var api = context.RequestServices.GetRequiredService<IOptionsMonitor<AgentOptions>>().CurrentValue.Api;
+        var api = context.RequestServices.GetRequiredService<LiveAgentOptions>().Current.Api;
 
         if (!ApiKey.Verify(context.Request.Headers[ApiKey.HeaderName], api.ApiKeySha256))
         {
@@ -94,10 +96,10 @@ internal static partial class AgentApi
         return next();
     }
 
-    private static async Task GetBatchesAsync(HttpContext context, IBatchStore store, IOptionsMonitor<AgentOptions> options,
+    private static async Task GetBatchesAsync(HttpContext context, IBatchStore store, LiveAgentOptions options,
         CancellationToken cancellationToken)
     {
-        var api = options.CurrentValue.Api;
+        var api = options.Current.Api;
         if (!TryParseQuery(context.Request.Query, api.DefaultPageSize, api.MaxPageSize, out var since, out var kinds, out var limit,
                 out var error))
         {

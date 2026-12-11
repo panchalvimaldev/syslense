@@ -1,7 +1,6 @@
 using SysLense.Core.Logs;
 using SysLense.Core.Text;
 using System.Text.Json;
-using Microsoft.Extensions.Options;
 using SysLense.Agent.AppLogs;
 using SysLense.Agent.Collection;
 using SysLense.Agent.Configuration;
@@ -18,7 +17,7 @@ namespace SysLense.Agent.Collectors;
 /// cannot be read (folder missing, files locked, invalid definition) is reported in its status and in collector
 /// health; the other sources carry on.
 /// </summary>
-internal sealed class AppLogCollector(IBatchStore store, IOptions<AgentOptions> options) : Collector
+internal sealed class AppLogCollector(IBatchStore store, LiveAgentOptions options) : Collector
 {
     internal static string StateKey(string source) => "applog." + source.ToLowerInvariant();
 
@@ -28,13 +27,17 @@ internal sealed class AppLogCollector(IBatchStore store, IOptions<AgentOptions> 
     private string? _lastStatusSignature;
     private DateTime _lastStatusUtc;
 
-    private AppLogCollectorOptions Options => options.Value.Collectors.AppLogs;
+    // Follows agent.json while running: sources saved from the App's Settings take effect without a restart.
+    // Follows agent.json while running: sources saved from the App's Settings take effect without a restart.
+    private AppLogCollectorOptions Options => options.Current.Collectors.AppLogs;
 
     public override string Name => "applogs";
 
     public override TimeSpan Interval => TimeSpan.FromSeconds(Options.IntervalSeconds);
 
-    public override bool Enabled => Options.Enabled && Options.Sources.Any(s => s.Enabled);
+    // Not tied to having sources: the runner starts loops only once, and a first source can be saved while the service runs.
+    // With no sources a pass reads nothing and writes only an occasional (empty) status.
+    public override bool Enabled => Options.Enabled;
 
     public override async Task CollectAsync(CollectorContext context, CancellationToken cancellationToken)
     {
@@ -46,6 +49,10 @@ internal sealed class AppLogCollector(IBatchStore store, IOptions<AgentOptions> 
         var state = new Dictionary<string, string>(StringComparer.Ordinal);
         var positions = new Dictionary<string, AppLogSourceState>(StringComparer.OrdinalIgnoreCase);
         var perSource = Math.Max(1000, o.MaxLinesPerRun / Math.Max(1, sources.Count));
+        if (options.RejectedChange is { } rejected)
+        {
+            context.ReportDegraded("A change to agent.json was rejected; the previous settings are in effect: " + rejected);
+        }
 
         foreach (var source in sources)
         {

@@ -75,6 +75,9 @@ internal sealed class RetentionOptions
     /// <summary>Days of data kept (SPEC §4: 45 days by default). Older data is deleted.</summary>
     public int Days { get; set; } = 45;
 
+    /// <summary>Most space the App's database may use (SPEC §4: size-capped); the oldest days are deleted first.</summary>
+    public int MaxSizeMb { get; set; } = 2048;
+
     public int IntervalHours { get; set; } = 6;
 }
 

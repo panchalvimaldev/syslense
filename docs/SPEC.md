@@ -1,251 +1,229 @@
-# SysLense — Product Specification (v1, simplified)
+# SysLense — Product Specification (v3: free, trusted, simple)
 
 ## 1. What SysLense is
 
-SysLense is a small tool you install on a **Windows server running IIS and/or SQL Server**. It quietly
-collects data in the background for as long as you like (a day, a week, a month). When you click
-**Analyse**, it produces **one clear report** that tells you:
+A **free, open-source** tool you install on a **Windows server running IIS and/or SQL Server**. It records
+performance data quietly in the background. Whenever you want, you run a **Health check** and get a clear
+report: how the server is really doing, when it struggled and why, what to change (with scripts), and what
+size of server it needs.
 
-- how much CPU, RAM, disk and bandwidth the server really uses (average / busy time / peak),
-- **when** the server had bad moments (CPU spikes, memory pressure, SQL Server cache drops, slow disk, slow requests),
-- **what caused each bad moment** (which web requests, SQL queries, jobs, backups or processes were running),
-- **what to change**, with evidence and ready-to-review scripts,
-- what size of server it needs (for buying or moving hosting).
+It works the way an experienced engineer would: collect for a while, look at the data with a set of checks,
+find the bad moments, see what was running at that time, and suggest fixes.
 
-It does automatically what an experienced engineer does by hand: collect for a while, find the bad moments,
-look at what was running at that time, and work out the cause and the fix.
+**For admins:** a free, trustworthy health check of their servers.
+**For developers:** install on the servers that run your apps, see how they behave, find slow parts.
 
-**Everything stays on the server.** No cloud, no telemetry. An optional local AI (e.g. Ollama on another PC
-on the same network) can be used to write the explanations in plainer language.
+### 1.1 Trust principles (non-negotiable)
+1. **Nothing leaves the server.** No cloud, no telemetry, no update checks, no AI calls. Verifiable: the
+   product makes **no outbound network connections**.
+2. **Read-only.** It never changes Windows, IIS or SQL Server. Scripts are shown as suggestions, never run.
+3. **Least privilege.** SQL Server access through a dedicated read-only login (setup script provided).
+4. **Light.** Background collection < 1% CPU and < 150 MB RAM. Clean uninstall removes everything.
+5. **Open source** (Apache-2.0), signed releases, readable code, documented data stored.
 
-### 1.1 Scope: a general-purpose product
-SysLense must work on **any** Windows/IIS/SQL Server installation. It must contain **no knowledge of any
-particular customer, application, database, table, URL, job name or in-house tool**. Everything comes from
-what it discovers on the server, plus the user's own settings.
+### 1.2 Scope
+- **General-purpose:** any Windows Server + IIS and/or SQL Server. No knowledge of any particular customer,
+  application, database, table, URL, job or in-house tool is ever built in.
+- **Simple:** one server, one install, three pages (Overview, Health check, Settings).
+- **AI:** none built in. Optional **"Copy for AI"** produces a redacted text summary the user can read and
+  choose to paste into any AI assistant they already trust (§6.4). SysLense itself never contacts an AI.
+- **Not in v3:** chat, built-in AI, multi-server, alerting, user roles, long-term history, Linux, plug-ins.
 
-### 1.2 Keep it simple
-v1 deliberately does **not** include: monitoring many servers from one place, a chat interface, an MCP
-server, alerting, user roles, long-term (multi-month) history, change tracking, or Linux. Don't build them.
-
-## 2. How it works
+## 2. Parts
 
 ```
- Windows server
+ Windows server (one install)
  ┌──────────────────────────────────────────────────────────────┐
- │ SysLense Agent  (Windows service, tiny)                      │
- │   collects every few seconds → local SQLite buffer           │
- │                                                              │
- │ SysLense App    (Windows service, local web page)            │
- │   imports from the Agent → analysis store (DuckDB)           │
- │   "Analyse" button → findings + report                       │
- │   https://localhost:7443  (or from another PC on the LAN)    │
+ │ Collector     background counters (every 5 s → per minute)   │
+ │ Toolbox       ~20 read-only checks                           │
+ │ Health check  runs the checks + fixed rules → report         │
+ │ Web UI        Overview │ Health check │ Settings (localhost) │
  └──────────────────────────────────────────────────────────────┘
-           │ optional: http://<other-pc>:11434  (local AI, Ollama)
 ```
 
-- **One installer** installs both services on the **same server** and opens the web page. That is the default
-  and only supported setup in v1.
-- The Agent and App are separate processes so the collector stays tiny and never stops because of analysis
-  work. (They already exist from Phases 1–5; the App's import uses the Agent's API over localhost.)
-- Analysis runs **only when the user clicks Analyse** (or on an optional daily schedule), never continuously.
-- **The AI model never runs on the monitored server.** If AI is enabled, it points to an Ollama/OpenAI-compatible
-  endpoint on another machine. Without AI, everything still works.
+Only data that isn't already stored somewhere is collected continuously (performance counters, SQL memory /
+page life expectancy, sampled running queries). Everything else is read **on demand** from where it already
+lives: IIS log files, SQL Server DMVs and `msdb`, Windows event logs, Task Scheduler, user-configured log files.
+If existing code already ingests some of these, keep whichever is simpler.
 
-## 3. Tech stack (unchanged from Phases 0–5)
+## 3. Tech stack
+Keep what exists (.NET 10, Worker Service(s), SQLite and/or DuckDB, ASP.NET Core + Blazor,
+`Microsoft.Data.SqlClient`, xUnit). Don't re-architect working parts. Licences MIT / Apache-2.0 / BSD only.
 
-.NET 10, C#, Worker Services, SQLite (Agent buffer), DuckDB (App store), ASP.NET Core + Blazor (UI),
-`Microsoft.Data.SqlClient`, xUnit. Licences MIT / Apache-2.0 / BSD only.
+## 4. Collector
+- Windows counters every 5 s, stored per minute (avg/min/max): CPU, processor queue, memory available and
+  committed, page file, disk IOPS / throughput / latency / queue, free space (15 min), network bytes in/out
+  per adapter (cumulative counters → exact totals), top processes (incl. IIS app pool per w3wp).
+- SQL Server every 15–60 s: total/target memory, max server memory setting, page life expectancy, memory
+  grants pending; running requests sampled every 15 s (session, DB, wait, duration, CPU, reads, blocking,
+  redacted statement text).
+- Hardware / OS / SQL version snapshot hourly.
+- Retention 45 days (configurable), size-capped, oldest deleted first.
 
-## 4. What it collects (built in Phases 1–5)
+## 5. Toolbox (read-only checks)
 
-All collectors are optional, read-only and fail-safe (a missing source never stops the others).
+Each check: a C# class with a name, description, typed parameters, read-only implementation, and output =
+structured result + short text summary. Fast (< 10 s typical), output capped (top N), and graceful when a
+source is missing (`available: false` + reason).
 
-| Source | What | How often |
-|---|---|---|
-| Windows | CPU, memory (available, committed), page file, disk IOPS/throughput/latency, disk free space, network bytes in/out (exact totals), top processes, IIS app pool per w3wp | every 5 s → stored per minute as avg/min/max |
-| IIS logs | per-minute counts and response times per site + URL pattern, slow requests, errors, 404 bursts per IP; detects missing log fields | tails log files continuously |
-| SQL Server | memory (max/total/target, page life expectancy), waits, running queries (sampled), top queries (Query Store or plan cache), Agent jobs + history, backups, configuration, error log | 15–60 s; heavier checks once a day |
-| SQL indexes | index usage (incl. heaps), missing indexes, compare indexes on same-named tables across databases, fragmentation (weekly, off-peak), forwarded records for heaps | daily / weekly, off-peak |
-| Windows events | errors/warnings, crashes, app pool recycles, unexpected shutdowns | continuous |
-| Custom app logs | any text/JSON log the user configures (regex or JSON mapping); optional "job" detection (start/end lines) so in-house batch jobs appear like SQL Agent jobs | continuous |
-| Scheduled tasks | non-Microsoft tasks, last result, next run | hourly |
-
-**Custom log presets:** only generic formats (Serilog, NLog, log4net, `[timestamp] [LEVEL] message`, JSON lines).
-Anything else is user configuration (a config file plus a "Test parse" button on the Settings page).
-No presets for specific in-house tools.
-
-**Retention:** 45 days by default (configurable), size-capped. Older data is deleted.
-
-## 5. The analysis (Phases 6–7)
-
-When the user clicks **Analyse** for a chosen period (last 24 h / 7 days / 14 days / custom):
-
-### 5.1 Step 1 — Find the bad moments
-Detect windows where something was clearly wrong, compared with the server's own normal level during the
-period (median) and fixed sensible limits:
-- CPU high for ≥ 3 minutes (e.g. > 60% or > 3× normal)
-- memory pressure (available memory very low, committed > physical, heavy paging)
-- SQL Server cache drop (page life expectancy falls sharply)
-- disk response time spikes
-- slow web responses or error bursts
-
-### 5.2 Step 2 — Find what was running at that moment
-For each bad moment, rank the likely causes by how much they overlapped and how big they were:
-- web requests (which site/URL/client used most request time),
-- SQL queries and blocking (which queries used most CPU/reads; long waits),
-- SQL Agent jobs, backups, scheduled tasks, custom-log jobs that ran during or just before,
-- processes (which app pool, SQL Server, other programs).
-
-### 5.3 Step 3 — Run the checks (rules)
-Fixed, explainable checks. Each produces a **finding**: what was found, the evidence (numbers and times),
-why it matters, what to do, and a script where useful. Thresholds are configurable. All checks are generic.
-
-| Id | Check |
+| Check | What it returns |
 |---|---|
-| SQL-MEM-001 | SQL Server max memory not set while the server runs other things → recommend a value + script |
-| SQL-MEM-002 | SQL Server cache drops (page life expectancy collapses) → what caused it |
-| SQL-MEM-003 | Memory overcommitted / paging while SQL Server holds almost all RAM |
-| APP-REQ-001 | Request storm: one client calls one URL hundreds of times in minutes with rising response times (likely one call per row) |
-| APP-REQ-002 | One URL dominates request time during a CPU spike |
-| APP-REQ-003 | Two endpoints always called together where one is much slower (e.g. old and new API versions) |
-| SEC-BOT-001 | Scanner: many 404s for backup/archive/hidden-file paths from one IP → how to block |
-| SQL-IDX-001 | Table scanned constantly in one database while the same table in a sibling database has a heavily used index → create-index script |
-| SQL-IDX-002 | Index named like temp/test/delete but heavily used → rename, don't drop |
-| SQL-IDX-003 | Unused index (no reads, many writes, enough uptime) → drop candidate + recreate script |
-| SQL-IDX-004 | Index maintenance doing too much (rebuild everything nightly, or long reorganise of lightly fragmented big indexes) → better thresholds |
-| SQL-IDX-005 | Heap table with many forwarded records → consider a clustered index |
-| SQL-JOB-001 | SQL Agent job failing (or reporting success with errors in the step output) |
-| SQL-JOB-002 | Heavy jobs overlapping each other or business hours (index maintenance vs full backups vs integrity checks) |
-| SQL-JOB-003 | Job history kept too short to investigate problems |
-| BKP-001 | Full backup taken during/before index maintenance → large differential backups all day |
-| BKP-002 | Backup work (backup, compress, upload) running into business hours |
-| BKP-003 | Memory pressure during backup/compress/upload work → write-through and SQL memory cap advice |
-| SYS-CPU-001 | CPU bursts during business hours, with the cause |
-| SYS-DSK-001 | Disk slow-downs, with the cause |
-| SYS-DSK-002 | Disk filling up → days until full |
-| SYS-OS-001 | Windows / SQL Server version near or past end of support (date table shipped with the tool) |
-| IIS-CFG-001 | IIS logs missing useful fields (bytes sent/received, time taken, host) → how to enable |
-| SQL-CFG-001 | Query Store switched off → script to enable |
+| `server_overview` | OS, CPU, RAM, uptime, SQL edition/version, IIS sites, data collected (period, gaps, sources) |
+| `resource_summary(from,to)` | avg / p95 / peak: RAM used & committed, CPU, disk IOPS / throughput / latency, network Mbps; data transferred + per month; SQL memory held vs target; page life avg/min; disk size/used/growth |
+| `find_spikes(from,to,metric,top)` | worst minutes / periods for CPU, memory, page-life drops, disk latency, network |
+| `iis_traffic(from,to)` | GB per day, busiest hours, requests per site; warns if byte fields are missing |
+| `iis_requests_window(from,to,site?)` | slowest requests, URLs using most total time, busiest client IPs in a window |
+| `iis_scanners(from,to)` | IPs with many 404s, sample paths, backup/archive/hidden-file probing |
+| `iis_config` | sites, bindings (incl. bare IP / all unassigned), log fields, risky extensions not filtered |
+| `sql_memory` | max/min server memory, RAM, current total/target, page life now, other RAM users |
+| `sql_top_queries(from,to,by)` | top queries by CPU / duration / reads / executions (Query Store or plan cache) |
+| `sql_running_samples(from,to)` | what ran / blocked in a window (from collector samples) |
+| `sql_jobs(from,to)` | schedules, history, durations, failures (incl. success with error text), overlaps, history depth |
+| `sql_backups(from,to)` | backups per database (type, times, size), differential size trend |
+| `sql_index_usage(db?,table?)` | seeks/scans/lookups/updates incl. heaps; unused indexes; temp-looking names; same table across databases with different indexes |
+| `sql_index_maintenance(from,to)` | maintenance runs (Ola Hallengren CommandLog if present, else job history): time per DB/index, operation, fragmentation, size |
+| `sql_heaps(db?)` | heap tables, size, forwarded-record % (bounded, off-peak friendly) |
+| `sql_config` | MAXDOP, cost threshold, Query Store per DB, recovery models, file sizes/growth, risky settings |
+| `windows_events(from,to)` | crashes, app pool recycles, unexpected shutdowns, disk errors |
+| `scheduled_tasks` | non-Microsoft tasks: action, schedule, last result |
+| `custom_log(source,from,to)` | summary of a user-configured log (e.g. an in-house backup tool): errors, detected jobs with start/end/duration/size |
+| `end_of_support` | support end dates for installed Windows / SQL Server versions (date table shipped with the tool) |
 
-### 5.4 Findings the user knows about
-Each finding can be marked **"Expected — ignore"** with an optional note (e.g. "disk usage is known and fine").
-Ignored findings are hidden from future reports (but listed at the end as "ignored by you").
+**Custom log sources:** configured in Settings (folder, file pattern, timestamp format, optional regex/JSON
+field mapping, optional job start/end patterns) with a "Test" button. Generic presets only (Serilog, NLog,
+log4net, `[timestamp] [LEVEL] message`, JSON lines).
 
-## 6. The report (Phase 8)
+## 6. Health check
 
-One self-contained HTML page (prints to PDF), generated by **Analyse**:
+### 6.1 Running it
+Button **Run health check** with a period (last 24 h / 7 days / 14 days / custom). Optional daily schedule.
 
-1. **Summary** — 5–10 lines: overall state, the top 3 things to do.
-2. **Resource usage** — table of average / busy time (95th percentile) / peak for CPU, RAM, disk activity,
-   disk latency, network; monthly data transfer (web vs other); disk space and growth. Simple charts.
-3. **Bad moments** — each with time, what happened, what caused it (ranked), and a small chart.
-4. **Findings** — ordered by importance: what, evidence, why it matters, what to do, script.
-5. **Server size needed** — recommended vCPU / RAM / disk / bandwidth with a one-line reason each
-   (sizing rules: RAM = peak use + 25–30% headroom, taking SQL Server's real need into account; vCPU so
-   busy-time CPU stays under ~65%; disk = used + growth + headroom; bandwidth = monthly transfer × 1.5).
-6. **Ignored findings** and **data coverage** (period, gaps, which sources were available).
+### 6.2 Rules → findings
+Every check runs, then **fixed rules** turn the results into **findings**: title, severity, evidence (numbers
+and times), why it matters, what to do, and a script where useful. Generic rules, configurable thresholds:
 
-Options: **Anonymise** (replace server, site, database, IP and user names with generic labels) so the report
-can be sent to a hosting provider or a client.
+- SQL max memory not set (recommend a value + script)
+- SQL page life expectancy collapses — and what ran just before
+- memory overcommitted / paging while SQL holds almost all RAM
+- CPU bursts in business hours — with the top URLs / queries / jobs in that window
+- request storm: one client, one URL, hundreds of calls in minutes, rising response times (likely one call per row)
+- two endpoints always called together where one is much slower
+- scanner IPs probing for backup files (how to block)
+- failing Agent jobs; job history too short
+- heavy jobs overlapping each other or business hours (index maintenance, full backups, integrity checks)
+- full backup during/before index maintenance → large differentials all day
+- index maintenance doing too much (rebuild everything, or long reorganise of lightly fragmented big indexes)
+- table scanned constantly where a sibling database has a heavily used index (create script)
+- temp-named but heavily used index (rename, don't drop); unused indexes (drop candidate + recreate script)
+- heaps with many forwarded records
+- disk filling up (days until full)
+- IIS log byte fields missing; Query Store off
+- Windows / SQL Server end of support near or past
 
-## 7. Web page (keep it small)
+### 6.3 Report
+Shown in the UI and exportable as one self-contained HTML file (prints to PDF), with an **Anonymise** option
+(server, site, database, table, IP and user names replaced by generic labels):
 
-Four pages only:
-- **Home** — collection status (running since, sources OK/missing), **Analyse** button with period picker,
-  list of past reports.
-- **Report** — the report above, with "Mark as expected" on each finding.
-- **Timeline** — one zoomable chart (CPU, RAM, SQL cache, disk latency, requests/s) with markers for bad
-  moments, jobs and backups. Clicking a bad moment shows its causes.
-- **Settings** — SQL Server connection (read-only login), which sources to collect, custom log sources
-  (+ Test parse), business hours, thresholds, retention, AI endpoint (optional).
+1. **Summary** — overall state and the top 3 things to do.
+2. **Resource usage** — avg / busy time (95th percentile) / peak table + simple charts; monthly transfer
+   (web vs other); disk space and growth.
+3. **Worst moments** — when, what happened, what was running (ranked), small chart.
+4. **Findings** — by importance, with evidence, what to do, and scripts.
+5. **Server size needed** — vCPU / RAM / disk / bandwidth with a one-line reason each
+   (RAM = peak use + 25–30% headroom using SQL Server's real need; vCPU so busy-time CPU stays under ~65%;
+   disk = used + growth + headroom; bandwidth = monthly transfer × 1.5).
+6. **Notes and coverage** — ignored findings, period, gaps, sources available.
 
-Login: Windows authentication (local Administrators) — nothing else.
+### 6.4 "Copy for AI" (optional, user-controlled)
+A button that builds a **redacted plain-text summary** of the report (findings, key numbers, worst moments,
+top URLs/queries) with names, IPs and SQL literals replaced by placeholders, shown in a box for the user to
+read, then copy. SysLense sends it nowhere; the user decides whether to paste it into an AI assistant they
+trust. Include a short suggested question at the top ("You are a Windows/IIS/SQL Server performance expert.
+Based on this health check, what should I fix first and how?").
 
-## 8. Optional local AI (Phase 9)
+### 6.5 Server notes
+Any finding can be marked **"Expected — ignore"** with a note (e.g. "disk usage is known and fine").
+Notes are editable in Settings, hide those findings in future reports, and are listed under "Notes".
 
-- Off by default. When on, it uses an **Ollama or OpenAI-compatible endpoint on another machine**.
-- Used for exactly two things:
-  1. **Plain-English summary** at the top of the report.
-  2. **"Explain more"** on a finding: a longer explanation and, for slow queries, rewrite/index ideas.
-- It receives only a short, structured summary of the evidence (never raw logs), with names/IPs/SQL literals
-  redacted. Numbers in its answer that are not in the evidence are flagged as unverified.
-- If the AI is off or unavailable, the report is still complete (findings come from the checks, not the AI).
+## 7. Web UI (localhost, Windows authentication)
+- **Overview** — collection status (running since, sources OK/missing), last-24-hours charts (CPU, RAM,
+  SQL memory/page life, disk latency, requests/s), latest health check summary.
+- **Health check** — run, view report, past reports, export, Copy for AI, mark findings as expected.
+- **Settings** — SQL read-only login, sources, custom logs (+ Test), business hours, thresholds, retention,
+  server notes.
 
-## 9. Security & privacy
+## 8. Security
+- Read-only SQL login: VIEW SERVER STATE, VIEW ANY DEFINITION, VIEW DATABASE STATE, read on msdb job/backup
+  tables. Setup script shown during install. No sysadmin.
+- No outbound network connections at all (test enforces it). UI on localhost by default; LAN optional.
+- Secrets encrypted with DPAPI; data folder restricted to Administrators/SYSTEM.
+- SQL literals and URL query strings redacted before storage; client IPs optionally hashed.
 
-- **Read-only.** SysLense never changes the server, IIS or databases. Scripts are shown, never run.
-- SQL Server: a dedicated **read-only login** (VIEW SERVER STATE, VIEW ANY DEFINITION, VIEW DATABASE STATE,
-  read on msdb job/backup tables). Setup script provided. No sysadmin needed.
-- No outbound connections except to the optional AI endpoint.
-- Secrets encrypted with Windows DPAPI. Data folder readable by Administrators/SYSTEM only.
-- SQL text literals and URL query strings are redacted before storage; client IPs can be hashed (setting).
+## 9. Install & release
+- One installer (or zip + `syslense install`), `syslense status`, `syslense uninstall` (removes services,
+  data and firewall rules).
+- Open source on GitHub (Apache-2.0): README (what it collects, where data lives, how to verify no outbound
+  connections), SECURITY.md, CONTRIBUTING.md, signed releases.
 
-## 10. Installation
+## 10. Phases
 
-- One installer (or zip + `syslense install`): installs both services, creates the data folder, shows the
-  SQL read-only login script, opens the web page.
-- `syslense status` / `syslense uninstall`.
-- Footprint target for both services together while collecting: **< 1–2% CPU average, < 200 MB RAM**.
-  Analysis may use more for a short time when the user clicks Analyse.
+Phases 0–5 (built under an earlier, bigger design) produced collectors, storage and a web app. Reuse them.
 
-## 11. Phases
+**Phase M1 – Inventory (no code changes).** `docs/STATUS.md`: everything that exists, how complete/tested,
+and for each **Keep / Adapt / Park / Delete**, mapping existing collectors to §4 and checks in §5. Stop.
 
-Phases 0–5 are done (scaffold, agent, storage/import, IIS, SQL, event log/custom logs/scheduled tasks).
+**Phase M2 – Reshape.** Apply the approved STATUS.md: park/delete out-of-scope parts (incl. any AI, chat,
+MCP, multi-server, timeline/correlation engines), remove anything customer-specific, add the "no customer
+names" guard test and a "no outbound connections" test, reduce the UI to three pages. Stop.
 
-**Phase 5.1 – Simplify and make generic**
-- Remove anything specific to one customer or application (names, URLs, presets, fixtures).
-  Remove any in-house tool presets; keep only the generic log presets (§4).
-- Set the default deployment to "both services on the same server" (§2); the App imports from the local Agent.
-- Hide or remove anything outside v1 scope (§1.2): multi-server management UI, MCP, chat, roles, mTLS/client
-  certificates, long-term Parquet archiving. Don't delete working code that v1 still needs; remove what only
-  adds complexity.
-- Add a "no customer names" guard test that scans `src/` for the forbidden names list.
-- Build + tests green, list every change, stop.
+**Phase T – Toolbox.** The checks in §5, with unit tests on synthetic fixtures, plus a hidden developer page to
+run any check and view its output. Stop.
 
-**Phase 6 – Bad moments and causes** (§5.1, §5.2) + the Timeline page.
+**Phase H – Health check.** Rules (§6.2), report (§6.3) + HTML export + anonymise, Copy for AI (§6.4), server
+notes (§6.5), Overview page. Stop.
 
-**Phase 7 – Checks and findings** (§5.3, §5.4) + "Mark as expected".
+**Phase R – Installer, real-world test, open-source release.** Installer/uninstaller; 7 days on at least two
+real IIS + SQL Server machines (footprint, no outbound connections, report quality); README with screenshots,
+licence, security docs; first GitHub release.
 
-**Phase 8 – Report, sizing and Home page** (§6, §7): Analyse button, period picker, HTML/PDF report, anonymise.
+Each phase: build + tests green, CHANGELOG entry, list deviations, then stop for review.
 
-**Phase 9 – Optional local AI** (§8).
+## 11. Acceptance tests
 
-**Phase 10 – Installer and real-world test**: one installer, 7-day test on a real IIS + SQL Server machine
-(check footprint, data size, no outbound connections, report quality), README with screenshots.
-
-Each phase: build + tests green, CHANGELOG entry, then stop for review.
-
-## 12. Acceptance tests
-
-### 12.1 Reference scenario (synthetic data, made-up names)
-Fixtures in `tests/fixtures/reference-scenario/`: generated or fully anonymised; made-up names only
-(`TenantA`, `TenantB`, `TenantC`, `/reports/detail`, `/api/sync/v1` …); IPs only from documentation ranges
-(`192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24`). Product code must never reference fixture names.
+### 11.1 Synthetic reference scenario
+Fixtures in `tests/fixtures/reference-scenario/`, generated or fully anonymised; made-up names only
+(`TenantA/B/C`, `/reports/detail`, `/api/sync/v1`, `BackupTool`); IPs only from documentation ranges
+(`192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24`). Product code never references fixture names.
 
 Server: 8 logical CPUs, 32 GB RAM, Windows Server 2016, three IIS sites, three SQL databases with the same
-schema. Clicking Analyse on 14 days of data must produce, without human help:
+schema, 14 days of data. The health check must find:
+1. SQL max memory not set; SQL holding ~26 of 32 GB; memory overcommitted; one sharp page-life drop.
+2. A 13-minute business-hours CPU burst (~70%) during which one client called `/reports/detail` ~1,000 times
+   with rising response times (max ~200 s).
+3. `/api/sync/v1` and `/api/sync/v2` always called together, v1 ~5× slower.
+4. A scanner IP: ~2,000 requests in 25 min, all 404, backup-file paths.
+5. TenantC's full backup starting with nightly index maintenance; TenantC differentials ~1 GB all day vs tens
+   of MB for the others.
+6. Index maintenance rebuilding everything nightly (variant 1) / ~40 min reorganising ~10%-fragmented
+   multi-GB indexes (variant 2).
+7. A heap scanned ~2,000 times/day in TenantC while TenantA/B have heavily used covering indexes with
+   temporary-looking names → create script for TenantC, rename (not drop) in A/B.
+8. Forwarded records ≈ 0% → no heap finding.
+9. One nightly Agent job failing every night; job history too short.
+10. `BackupTool` (custom log source) compressing/uploading while memory pressure rises and running into
+    business hours.
+11. Windows Server 2016 end of support; IIS byte fields missing.
+12. Sizing: ~7% / 20% / 90% CPU (avg / busy / peak), RAM peak ~31 of 32 GB, ~196 GB/month (~31 GB web),
+    disk ~1.15 TB growing ~300 GB/yr → 6–8 vCPU, 32 GB RAM, ~2 TB SSD/NVMe, 300 GB+/month.
+13. "Copy for AI" text contains none of the fixture's server/database/table names or IPs.
 
-1. SQL Server max memory not set; SQL holding ~26 of 32 GB; memory overcommitted → SQL-MEM-001/003.
-2. A SQL cache drop, with what ran just before it → SQL-MEM-002.
-3. A 13-minute business-hours CPU spike (~70%) caused by one client calling one report URL ~1,000 times
-   with rising response times (max ~200 s) → APP-REQ-001 + SYS-CPU-001.
-4. Old and new API versions always called together on mobile sync, old one ~5× slower → APP-REQ-003.
-5. A scanner IP: ~2,000 requests in 25 minutes, all 404, backup-file paths → SEC-BOT-001.
-6. One database's full backup starting with nightly index maintenance; its differentials ~1 GB all day vs tens
-   of MB for the others → BKP-001 + SQL-JOB-002.
-7. Index maintenance rebuilding everything nightly (variant 1) / ~40 minutes reorganising ~10%-fragmented
-   multi-GB indexes (variant 2) → SQL-IDX-004 with better thresholds.
-8. A heap table scanned ~2,000 times/day in TenantC while TenantA/B have heavily used covering indexes named
-   like temp indexes → SQL-IDX-001 (script for TenantC) + SQL-IDX-002 (rename in TenantA/B).
-9. Forwarded records ≈ 0% → SQL-IDX-005 not raised.
-10. A nightly Agent job failing every night → SQL-JOB-001; job history too short → SQL-JOB-003.
-11. An in-house backup tool (configured as a custom log source) compressing/uploading during memory pressure
-    and running into business hours → BKP-003 + BKP-002.
-12. Windows Server 2016 end of support → SYS-OS-001. Missing IIS byte fields → IIS-CFG-001.
-13. Sizing: ~7% / 20% / 90% CPU (avg / busy / peak), RAM peak ~31 of 32 GB, ~196 GB/month transfer (~31 GB web),
-    disk ~1.15 TB growing ~300 GB/year → recommends 6–8 vCPU, 32 GB RAM, ~2 TB SSD/NVMe, 300 GB+/month.
+### 11.2 Generalisation
+A second synthetic scenario (single database, 16 cores, no Agent jobs, Serilog JSON logs, healthy except one
+slow query): a short, correct report with no false alarms, and the slow query found.
 
-### 12.2 Generalisation check
-A second, different synthetic scenario (single database, 16 cores, no SQL Agent jobs, Serilog JSON app logs,
-no problems except one slow query) must produce a short, correct report: no false alarms from the reference
-scenario's checks, and the slow query found.
+### 11.3 Trust
+Automated test: during a full collection + health check cycle, no outbound network connection is attempted.
+Uninstall leaves no services, scheduled tasks, firewall rules or data folders behind.
+
+## 12. Later (only if users ask)
+Built-in chat with a local or cloud AI (opt-in), multi-server view, alerts, Linux.

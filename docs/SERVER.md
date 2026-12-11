@@ -48,81 +48,64 @@ buffer and collector health, or why it cannot connect (exit code 1).
 
 ## What you see
 
-- **Overview** (refreshes every 30 s): the server, showing:
+Three pages (SPEC §7, D-089). The UI listens on 127.0.0.1 only unless you allow otherwise (see Configuration).
+
+- **Overview** (refreshes every 30 s):
   - **State:** Online (pulled within 2.5 intervals), Stale (within 10), Offline, Unreachable (the last pull failed,
     with the reason), Waiting for first pull, or Disabled; or "Not collecting yet" with the reason, when the Agent
     is not installed or not set up.
   - **Warnings:** agent clock more than 1 minute off, failing or degraded collectors, agent buffer over 80%.
-  - **Host details**, and 24 h sparklines for CPU, memory, disk latency and network.
-  - **The fullest volume**, and recent ingest events (gaps, agent resets, unreadable batches).
-  - **IIS-CFG-001:** IIS sites that do not log `time-taken`, `sc-bytes`, `cs-bytes` or `cs-host`. Each warning
-    links to the Requests page.
-- **Timeline:** lanes for CPU, memory, disk latency and network, plus "IIS requests" (req/s and 5xx) and "IIS
-  time-taken" (p95 and average) when the agent has IIS.
-  - Each line is the average per bucket; the shaded band is the min–max range; a break in the line means no data.
-  - **Navigation:** range presets from 1 h to 30 d, drag across a chart to zoom in, Zoom out, ◀ ▶ to pan.
-  - **Values:** hover to read the values at a point in time.
-  - **Time zone:** the agent's own time zone by default, or UTC.
-  - **Bucket size** is chosen automatically, up to 480 points per chart: 1 minute for 6 h, 30 minutes for 7 days.
-- **Requests** (IIS; the last 24 h by default):
-  - **IIS-CFG-001 advice** with the exact `appcmd` command. SysLense never runs it.
-  - **Totals:** requests, rate, 5xx, average time-taken and the worst minute p95.
-  - **Top URLs by total time-taken.** Ids are normalised, so `/Order/Details/{id}` is one row.
-  - **Busiest clients**, with the URLs each called most, and **clients with the most 404s** (scanners).
-  - **The slowest requests** and **recent 5xx**, with time, client and user agent.
-  - **IIS logging status** for every site: whether it is being collected (or why not), current file, lines parsed
-    and rejected, how far behind the agent is, and missing fields.
-- **SQL Server** (the last 24 h by default; one instance at a time):
-  - **Instances:** connected or the reason not (for example "Only shared memory is enabled"), login, version,
-    missing permissions and databases without access.
-  - **SQL-CFG-001 advice:** user databases with Query Store off, with the exact `ALTER DATABASE` script. SysLense
-    never runs it.
-  - **Tiles:** version, edition, max server memory ("not set" is highlighted), total vs target memory, start time.
-  - **Top waits:** with share, signal time and average per wait.
-  - **Top queries** by CPU, duration, reads or executions. Query Store and plan cache rows are listed separately;
-    text is redacted.
-  - **Blocking** (blocked sessions and head blockers) and the **longest-running requests**.
-  - **SQL Agent jobs:** job outcomes and failed steps, with messages, and how far back job history reaches.
-  - **Backups:** last full, differential and log per database, with the recovery model.
-  - **Indexes:**
-    - per-database counts, heaps, unused nonclustered indexes and missing-index suggestions;
-    - indexes that differ between databases with the same tables (matched by definition, not by name);
-    - fragmented indexes and heaps with forwarded records.
-  - **Error log:** errors, I/O warnings, deadlocks, restarts and failed logins.
-- **Overview** additions: SQL-CFG-001, and SQL instances that cannot be read or lack permissions, linking to the
-  SQL Server page.
-- **Timeline** additions: "SQL page life expectancy", "SQL batch requests" and "SQL Server memory (total vs
-  target)" lanes for instances that report performance counters.
-- **Events & logs** (the last 24 h by default):
-  - **Windows event log:** counts per category (unexpected shutdown, service, application crash, IIS, disk, SQL, …)
-    as filter buttons, an "errors only" toggle, and the events with their source, subject and message. An event
-    re-read after an agent restart is shown once.
-  - **Scheduled tasks:** every task outside `\Microsoft\` with state, triggers in words, action, run-as account,
-    last run, last result (failures highlighted) and next run, plus the runs observed in the window and their
-    durations.
-  - **Application logs:**
-    - each source's status: files, last write, entries, warnings and errors, and problems such as "Folder not
-      found";
-    - **Jobs:** runs of the jobs configured on log sources (start, source, job, instance, duration, size,
-      outcome). Runs that started up to a day before the window are included. A run without a logged end shows
-      as "running" or "no end logged";
-    - log events from job and event rules, with duration, size and speed;
-    - warnings and errors with their stack trace line count.
-    Click a source to see only its entries.
-- **Log source wizard** (`/logs/wizard`, SPEC §5.5) builds a custom log source without editing JSON by hand:
-  1. Paste sample lines (up to 2,000 lines / 512 KB; they are never stored or sent anywhere). **Detect** ranks the
-     built-in presets (Generic, Serilog, NLog, Log4Net, Clef, JsonLines) by how many lines each reads.
-  2. Pick a preset, or write a regex `Pattern` with named groups. Set timestamp formats, time zone, minimum level,
-     and JSON field names.
-  3. Optionally add jobs (start/end/failed patterns, with a `job` group for the instance) and event rules.
-  4. The result updates as you type. It shows the parsed entries, redacted as the agent would redact them, the
-     lines that match nothing, what would be sent, and the job runs found.
-  5. Copy the generated JSON and run `syslense-agent applog-add --file source.json` on the monitored server. The
-     Server never pushes configuration: the agent API stays read-only (D-073).
-- **Overview** additions: unexpected shutdowns in the last 7 days, error events in the last 24 h, tasks whose last
-  run failed, and log sources that cannot be read. Each links to the Events & logs page.
-- **Timeline** addition: an "Errors (Windows event log, application logs)" lane in errors per hour, when the agent
-  sends either.
+  - **Hints:**
+    - IIS-CFG-001 (sites that do not log `time-taken`, `sc-bytes`, `cs-bytes` or `cs-host`);
+    - SQL-CFG-001 (Query Store off), and SQL instances that cannot be read or lack permissions;
+    - unexpected shutdowns in the last 7 days and error events in the last 24 h;
+    - scheduled tasks whose last run failed, and log sources that cannot be read.
+  - **Host details,** the fullest volume, and recent ingest events (gaps, agent resets, unreadable batches).
+  - **Latest health check:** a placeholder until the health check exists (Phase H).
+  - **Last 24 hours** as charts: CPU, memory, SQL Server memory (total vs target), SQL page life expectancy, disk
+    latency and IIS requests/s. Charts without data (no IIS, no SQL Server) are left out.
+    - Each line is the average per bucket; the shaded band is the min–max range; a break in the line means no data.
+    - Hover to read the values at a point in time. Times are in the agent's own time zone.
+- **Health check:** not available yet. It will run every check and produce the report (Phase H).
+- **Settings:**
+  - **Custom log sources** (SPEC §5.5): the configured sources, each with **Remove**, and the log source editor:
+    1. Paste sample lines (up to 2,000 lines / 512 KB; they are never stored or sent anywhere). **Detect** ranks
+       the built-in presets (Generic, Serilog, NLog, Log4Net, Clef, JsonLines) by how many lines each reads.
+    2. Pick a preset, or write a regex `Pattern` with named groups. Set timestamp formats, time zone, minimum
+       level, and JSON field names.
+    3. Optionally add jobs (start/end/failed patterns, with a `job` group for the instance) and event rules.
+    4. The result updates as you type. It shows the parsed entries, redacted as the agent would redact them, the
+       lines that match nothing, what would be sent, and the job runs found.
+    5. **Save source** checks the source with the Agent's own rules and writes it into the Agent's `agent.json`,
+       replacing a source with the same name (D-086). Other settings in the file are kept. The Agent picks the
+       change up while running; if it finds the file invalid, it keeps its previous settings and reports it. The
+       generated JSON is also shown, for `syslense-agent applog-add --file source.json`.
+    Saving needs write access to `agent.json` (Administrators and SYSTEM only): run the App as its service or
+    from an elevated prompt.
+  - **SQL Server:** how to add an instance and test the connection (`syslense-agent sql-setup`, `sql-add`,
+    `sql-test`).
+  - **Data kept:** `Retention:Days` and `Retention:MaxSizeMb`.
+  - Business hours, thresholds and notes come with the health check.
+
+The data behind the former Timeline, Requests, SQL Server and Events & logs pages is still collected and stored;
+the Toolbox checks and the health check present it.
+
+### Toolbox (developer page)
+
+The 20 read-only checks of SPEC §5 (`server_overview`, `resource_summary`, `find_spikes`, `iis_traffic`,
+`iis_requests_window`, `iis_scanners`, `iis_config`, `sql_memory`, `sql_top_queries`, `sql_running_samples`,
+`sql_jobs`, `sql_backups`, `sql_index_usage`, `sql_index_maintenance`, `sql_heaps`, `sql_config`,
+`windows_events`, `scheduled_tasks`, `custom_log`, `end_of_support`) read the App's store only. Each returns a
+short summary, structured data and notes, or "not available" with the reason (for example no IIS, or SQL Server
+not set up). The health check (Phase H) runs them all.
+
+`/dev/toolbox` runs one check and shows its summary, notes and JSON output. It is not in the menu. Parameters:
+- window: `from` / `to` in UTC (`yyyy-MM-dd HH:mm`). The default is the last 24 hours; the longest is 45 days.
+- `top`: 10 rows per list by default, 100 at most.
+- per check: `metric`, `by`, `site`, `database`, `table`, `source`.
+
+The parameters are in the URL, so a run can be repeated by its link, for example
+`/dev/toolbox?check=find_spikes&metric=cpu&top=5&run=true`.
 
 ## Configuration
 
@@ -145,6 +128,7 @@ Settings are read from these sources, each overriding the ones before it:
 | `Ingest:PageSize` / `Ingest:MaxPagesPerCycle` | `1000` / `20` | Back-pressure: the remainder is pulled about 1 s later. |
 | `Ingest:RequestTimeoutSeconds` | `60` | |
 | `Retention:Days` | `45` | Everything older is deleted (SPEC §4). Applied every `Retention:IntervalHours` (6). |
+| `Retention:MaxSizeMb` | `2048` | Size cap of the database (64–1048576). While the data uses more, the oldest whole days are deleted; the most recent day is always kept (D-088). |
 | `Storage:MemoryLimitMb` / `Storage:Threads` | `1024` / `0` (DuckDB default) | |
 
 Restart the server after changing UI or storage settings. Agent and ingest settings apply while it runs.
@@ -153,7 +137,7 @@ Restart the server after changing UI or storage settings. Agent and ingest setti
 
 | File | Content |
 |---|---|
-| `syslense.duckdb` | Per-minute metrics (including SQL Server counters); Windows events, application log entries and per-minute counts, scheduled task runs, and the latest task list and log source status. SQL waits, request samples, top queries, job runs, backups and error log entries; SQL snapshots (status, memory, configuration, jobs, indexes, fragmentation) kept as JSON. Also IIS request and client aggregates, IIS samples and sites snapshots, top processes, disk space, host snapshots, agent state and health, ingest events, and raw batches of kinds this version does not understand (kept for reprocessing). Everything is kept for `Retention:Days`. |
+| `syslense.duckdb` | Per-minute metrics (including SQL Server counters); Windows events, application log entries and per-minute counts, scheduled task runs, and the latest task list and log source status. SQL waits, request samples, top queries, job runs, backups and error log entries; SQL snapshots (status, memory, configuration, jobs, indexes, fragmentation) kept as JSON. Also IIS request and client aggregates, IIS samples and sites snapshots, top processes, disk space, host snapshots, agent state and health, ingest events, and raw batches of kinds this version does not understand (kept for reprocessing). Everything is kept for `Retention:Days`, within `Retention:MaxSizeMb`. |
 | `server.json` | Optional: your own settings (see above). The App does not write it. |
 | `ui-certificate.pfx.dpapi` | The self-signed UI certificate, DPAPI-protected. Delete it to generate a new one. |
 

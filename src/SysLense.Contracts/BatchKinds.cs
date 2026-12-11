@@ -60,6 +60,9 @@ public static class BatchKinds
     /// <summary>New notable error log entries (<see cref="Payloads.SqlErrorLogPayload"/>).</summary>
     public const string SqlErrorLog = "sql.errorlog";
 
+    /// <summary>New rows of Ola Hallengren's <c>dbo.CommandLog</c>, when present (<see cref="Payloads.SqlCommandLogPayload"/>).</summary>
+    public const string SqlCommandLog = "sql.commandlog";
+
     /// <summary>Index usage and definitions of one database (<see cref="Payloads.SqlIndexesPayload"/>).</summary>
     public const string SqlIndexes = "sql.indexes";
 
@@ -90,7 +93,7 @@ public static class BatchKinds
     /// <summary>All kinds known to this contract version.</summary>
     public static IReadOnlyList<string> All { get; } =
         [PerfCounters, PerfNetwork, PerfProcesses, PerfDiskSpace, HostSnapshot, IisRequests, IisClients, IisSamples, IisSites,
-        SqlCounters, SqlWaits, SqlRequests, SqlMemory, SqlQueries, SqlConfig, SqlJobs, SqlJobHistory, SqlBackups, SqlErrorLog,
+        SqlCounters, SqlWaits, SqlRequests, SqlMemory, SqlQueries, SqlConfig, SqlJobs, SqlJobHistory, SqlBackups, SqlErrorLog, SqlCommandLog,
         SqlIndexes, SqlFragmentation, SqlStatus, WindowsEvents, AppLogEntries, AppLogMinutes, AppLogSources, ScheduledTasks, ScheduledTaskRuns];
 
     /// <summary>

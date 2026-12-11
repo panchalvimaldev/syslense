@@ -19,7 +19,8 @@ SysLense uses only components under MIT, Apache-2.0 or BSD licences. Versions ar
 | Microsoft.Data.SqlClient | 8.0.0 | MIT | Agent | https://github.com/dotnet/SqlClient |
 | Microsoft.Data.SqlClient.Extensions.Abstractions, Microsoft.Data.SqlClient.Internal.Logging | 8.0.0 | MIT | Agent (transitive) | https://github.com/dotnet/SqlClient |
 | Microsoft.SqlServer.Server | 1.0.0 | MIT | Agent (transitive) | https://github.com/dotnet/SqlClient |
-| Microsoft.Bcl.Cryptography, System.Configuration.ConfigurationManager, System.Security.Cryptography.Pkcs | 10.0.15 | MIT | Agent (transitive) | https://github.com/dotnet/runtime |
+| Microsoft.Bcl.Cryptography | 10.0.16 (pinned, GHSA-jhxf-6qff-p2jg) | MIT | Agent (transitive) | https://github.com/dotnet/runtime |
+| System.Configuration.ConfigurationManager, System.Security.Cryptography.Pkcs | 10.0.15 | MIT | Agent (transitive) | https://github.com/dotnet/runtime |
 | ASP.NET Core shared framework | .NET 10 | MIT | Agent, Server | https://github.com/dotnet/aspnetcore |
 | .NET runtime | .NET 10 | MIT | all | https://github.com/dotnet/runtime |
 

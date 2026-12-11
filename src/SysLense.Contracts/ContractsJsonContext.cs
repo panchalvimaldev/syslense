@@ -30,6 +30,7 @@ namespace SysLense.Contracts;
 [JsonSerializable(typeof(SqlJobHistoryPayload))]
 [JsonSerializable(typeof(SqlBackupsPayload))]
 [JsonSerializable(typeof(SqlErrorLogPayload))]
+[JsonSerializable(typeof(SqlCommandLogPayload))]
 [JsonSerializable(typeof(SqlIndexesPayload))]
 [JsonSerializable(typeof(SqlFragmentationPayload))]
 [JsonSerializable(typeof(WindowsEventsPayload))]

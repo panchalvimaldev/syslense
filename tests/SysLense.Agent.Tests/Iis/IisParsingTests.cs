@@ -1,4 +1,5 @@
 using SysLense.Agent.Iis;
+using SysLense.Contracts.Payloads;
 
 namespace SysLense.Agent.Tests.Iis;
 
@@ -177,6 +178,18 @@ public class IisConfigReaderTests
         IisConfigReader.MissingUseful([.. sites[0].ConfiguredFields]).Should().Equal("sc-bytes", "cs-bytes", "cs-host");
         IisConfigReader.MissingUseful([.. sites[1].ConfiguredFields]).Should().BeEmpty();
         sites[1].ConfiguredFields.Should().Contain("X-Forwarded-For", "custom fields are logged too");
+    }
+
+    [Fact]
+    public void Reads_Bindings_AndRequestFilteringPerSite()
+    {
+        var sites = Fixture();
+        sites[0].Bindings.Should().Equal(new IisBinding("http", "*:80:"));
+        sites[1].Bindings.Should().Equal(new IisBinding("https", "*:443:app.example.org"));
+        sites[2].Bindings.Should().BeEmpty();
+
+        sites[0].RequestFiltering.Should().BeEquivalentTo(new IisRequestFiltering(true, [".config", ".ldf", ".mdf"], []));
+        sites[1].RequestFiltering!.DeniedExtensions.Should().Equal(".bak", ".config", ".ldf");
     }
 
     [Fact]

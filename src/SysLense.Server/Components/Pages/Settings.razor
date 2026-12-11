@@ -1,0 +1,101 @@
+@page "/settings"
+@using Microsoft.Extensions.Options
+@using SysLense.Core.Logs
+@using SysLense.Server.Agents
+@using SysLense.Server.Components.Settings
+@using SysLense.Server.Configuration
+@inject IOptionsMonitor<ServerOptions> Options
+
+<PageTitle>Settings · SysLense</PageTitle>
+
+<div class="page-head">
+    <h1>Settings</h1>
+</div>
+
+<section class="panel" id="logs">
+    <h2>Custom log sources</h2>
+    <p class="muted small">Log files of your own applications and tools that SysLense should read, for example a backup or export tool.
+        Sources are saved in the Agent's configuration (<code>@Writer.Path</code>), which only Administrators and the SysLense service can read
+        or change.</p>
+    @if (_readError is not null)
+    {
+        <div class="notice error">@_readError</div>
+    }
+    else if (_sources.Count == 0)
+    {
+        <p class="small">No custom log sources yet. Add one below.</p>
+    }
+    else
+    {
+        <table class="data">
+            <thead><tr><th>Name</th><th>Folder</th><th>Files</th><th>Format</th><th>Jobs</th><th></th></tr></thead>
+            <tbody>
+                @foreach (var s in _sources)
+                {
+                    <tr>
+                        <td>@s.Name@(s.Enabled ? null : " (off)")</td>
+                        <td class="small mono">@s.Folder</td>
+                        <td class="small mono">@s.FilePattern</td>
+                        <td class="small">@(s.Preset ?? s.Format ?? AppLogFormat.RegexFormat)</td>
+                        <td class="small">@(s.Jobs.Count > 0 ? string.Join(", ", s.Jobs.Select(j => j.Name)) : "–")</td>
+                        <td><button type="button" @onclick="() => Remove(s.Name)">Remove</button></td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    }
+    @if (_removeMessage is not null)
+    {
+        <div class="notice small">@_removeMessage</div>
+    }
+    <h3>Add or change a source</h3>
+    <LogSourceEditor Save="SaveAsync" />
+</section>
+
+<section class="panel" id="sql">
+    <h2>SQL Server</h2>
+    <p class="small">SysLense reads SQL Server through a dedicated read-only login. To create it, run
+        <code>syslense-agent sql-setup</code> on this server and review the script it prints (SysLense never runs it). Local instances
+        are found automatically; add others with <code>syslense-agent sql-add</code>, and check access with <code>syslense-agent sql-test</code>.</p>
+</section>
+
+<section class="panel" id="retention">
+    <h2>Data kept</h2>
+    <p class="small">Collected data is kept for <b>@Options.CurrentValue.Retention.Days days</b> and at most
+        <b>@Units.Bytes(Options.CurrentValue.Retention.MaxSizeMb * 1024L * 1024L)</b>; the oldest data is deleted first.
+        Change <code>SysLense:Retention:Days</code> and <code>SysLense:Retention:MaxSizeMb</code> in the App's settings file.</p>
+</section>
+
+<section class="panel" id="health">
+    <h2>Business hours, thresholds and notes</h2>
+    <p class="muted small">These settings come with the health check.</p>
+</section>
+
+@code {
+    private IReadOnlyList<AppLogSourceOptions> _sources = [];
+    private string? _readError;
+    private string? _removeMessage;
+
+    private AgentConfigWriter Writer => AgentConfigWriter.ForAgent(LocalAgent.ConfigPath(Options.CurrentValue.Agent));
+
+    protected override void OnInitialized() => Load();
+
+    private void Load() => (_sources, _readError) = Writer.ReadSources();
+
+    private Task<IReadOnlyList<string>> SaveAsync(AppLogSourceOptions source)
+    {
+        var result = Writer.Save(source);
+        _removeMessage = null;
+        Load();
+        return Task.FromResult(result.Errors);
+    }
+
+    private void Remove(string name)
+    {
+        var result = Writer.Remove(name);
+        _removeMessage = result.Saved
+            ? $"Removed log source '{name}'. Data already collected is kept until it expires."
+            : string.Join(" ", result.Errors);
+        Load();
+    }
+}

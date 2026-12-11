@@ -97,7 +97,7 @@ internal sealed class ServerClock(bool isLocal, int tzOffsetMinutes)
     public DateTime? ToUtc(DateTime? serverLocal) => serverLocal is { } v ? ToUtc(v) : null;
 }
 
-/// <summary>Reads SQL Server; every query is read-only (SPEC Â§12). Implemented by <see cref="SqlReader"/>.</summary>
+/// <summary>Reads SQL Server; every query is read-only (SPEC §1.1). Implemented by <see cref="SqlReader"/>.</summary>
 internal interface ISqlReader
 {
     Task<SqlProbe> ProbeAsync(SqlInstanceTarget target, CancellationToken cancellationToken);
@@ -132,7 +132,24 @@ internal interface ISqlReader
 
     Task<IReadOnlyList<SqlFragmentation>> ReadFragmentationAsync(SqlInstanceTarget target, string database, int minPages, int heapDetailedMaxPages,
         CancellationToken cancellationToken);
+
+    /// <summary>New rows of <c>dbo.CommandLog</c> in <paramref name="database"/>, or why it cannot be read.</summary>
+    Task<CommandLogRead> ReadCommandLogAsync(SqlInstanceTarget target, ServerClock clock, string database, long sinceId, DateTime minServerLocal,
+        int maxRows, CancellationToken cancellationToken);
 }
+
+/// <summary>Whether a database has a readable <c>dbo.CommandLog</c>.</summary>
+internal enum CommandLogAccess
+{
+    /// <summary>No such table (Ola Hallengren's Maintenance Solution is not installed there): nothing to report.</summary>
+    Missing,
+    /// <summary>The table exists but the login cannot read it (or cannot open the database).</summary>
+    NoPermission,
+    /// <summary>Read.</summary>
+    Readable,
+}
+
+internal sealed record CommandLogRead(CommandLogAccess Access, IReadOnlyList<SqlMaintenanceCommand> Commands);
 
 /// <summary>
 /// The SQL Server queries. Each batch runs with <c>LOCK_TIMEOUT 5000</c>, READ UNCOMMITTED and <c>DEADLOCK_PRIORITY LOW</c>
@@ -705,6 +722,49 @@ internal sealed class SqlReader(IOptions<AgentOptions> options) : ISqlReader
             await c.DisposeAsync().ConfigureAwait(false);
             throw;
         }
+    }
+
+    public async Task<CommandLogRead> ReadCommandLogAsync(SqlInstanceTarget target, ServerClock clock, string database, long sinceId,
+        DateTime minServerLocal, int maxRows, CancellationToken cancellationToken)
+    {
+        const string Probe = Prelude + """
+            SELECT CASE WHEN OBJECT_ID(N'dbo.CommandLog', N'U') IS NULL THEN 0
+                        WHEN HAS_PERMS_BY_NAME(N'dbo.CommandLog', N'OBJECT', N'SELECT') = 1 THEN 2 ELSE 1 END;
+            """;
+        const string Sql = Prelude + """
+            SELECT TOP (@max) ID, DatabaseName, SchemaName, ObjectName, IndexName, CommandType,
+                   CASE WHEN CommandType = N'ALTER_INDEX' AND Command LIKE N'% REBUILD%' THEN N'REBUILD'
+                        WHEN CommandType = N'ALTER_INDEX' AND Command LIKE N'% REORGANIZE%' THEN N'REORGANIZE' END,
+                   StartTime, EndTime, ErrorNumber, LEFT(ErrorMessage, 2000),
+                   ExtendedInfo.value('(ExtendedInfo/PageCount)[1]', 'bigint'), ExtendedInfo.value('(ExtendedInfo/Fragmentation)[1]', 'float')
+            FROM dbo.CommandLog
+            WHERE ID > @since AND (@since > 0 OR StartTime >= @min)
+            ORDER BY ID;
+            """;
+        try
+        {
+            var access = (CommandLogAccess)(await QueryAsync(target, database, Probe, r => I(r, 0), cancellationToken).ConfigureAwait(false)).Single();
+            if (access != CommandLogAccess.Readable)
+            {
+                return new CommandLogRead(access, []);
+            }
+        }
+        catch (SqlException)
+        {
+            // The login has no user in this database (or it is offline): the same as no permission.
+            return new CommandLogRead(CommandLogAccess.NoPermission, []);
+        }
+
+        var rows = await QueryAsync(target, database, Sql, r => new SqlMaintenanceCommand(L(r, 0), NS(r, 1), NS(r, 2), NS(r, 3), NS(r, 4), S(r, 5), NS(r, 6),
+                clock.ToUtc(DT(r, 7)), clock.ToUtc(NDT(r, 8)), NI(r, 9), SqlAgentFormat.MaskSecrets(NS(r, 10), 2000), NL(r, 11),
+                r.IsDBNull(12) ? null : D(r, 12)),
+            cancellationToken, p =>
+            {
+                p.AddWithValue("@max", maxRows);
+                p.AddWithValue("@since", sinceId);
+                p.Add("@min", SqlDbType.DateTime2).Value = minServerLocal;
+            }).ConfigureAwait(false);
+        return new CommandLogRead(CommandLogAccess.Readable, rows);
     }
 
     private async Task<IReadOnlyList<T>> QueryAsync<T>(SqlInstanceTarget target, string? database, string sql, Func<DbDataReader, T> map,

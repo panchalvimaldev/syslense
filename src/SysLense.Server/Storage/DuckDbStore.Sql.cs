@@ -71,10 +71,15 @@ internal sealed partial class DuckDbStore
         CREATE TABLE IF NOT EXISTS sql_snapshots (
             agent_id VARCHAR NOT NULL, kind VARCHAR NOT NULL, instance VARCHAR NOT NULL, database VARCHAR NOT NULL, ts_utc TIMESTAMP NOT NULL,
             payload VARCHAR NOT NULL);
+        CREATE TABLE IF NOT EXISTS sql_commandlog (
+            agent_id VARCHAR NOT NULL, instance VARCHAR NOT NULL, source_db VARCHAR NOT NULL, id BIGINT NOT NULL, database VARCHAR,
+            schema_name VARCHAR, object_name VARCHAR, index_name VARCHAR, command_type VARCHAR NOT NULL, operation VARCHAR,
+            start_utc TIMESTAMP NOT NULL, end_utc TIMESTAMP, error_number INTEGER, error_message VARCHAR, page_count BIGINT,
+            fragmentation_pct DOUBLE);
         """;
 
     /// <summary>
-    /// Waits, job runs, backups, error log and daily snapshots follow the metrics retention; request samples and the
+    /// Waits, job runs, backups, error log, maintenance commands and daily snapshots follow the metrics retention; request samples and the
     /// frequent memory/status snapshots follow the raw-sample retention; query statistics have their own.
     /// </summary>
     private static async Task<(long Metrics, long Raw, long Snapshots)> ApplySqlRetentionAsync(DuckDBConnection conn, DateTime metricsCutoff,
@@ -84,6 +89,7 @@ internal sealed partial class DuckDbStore
         metrics += await ExecAsync(conn, "DELETE FROM sql_job_runs WHERE start_utc < $c;", cancellationToken, ("c", metricsCutoff)).ConfigureAwait(false);
         metrics += await ExecAsync(conn, "DELETE FROM sql_backups WHERE finish_utc < $c;", cancellationToken, ("c", metricsCutoff)).ConfigureAwait(false);
         metrics += await ExecAsync(conn, "DELETE FROM sql_errorlog WHERE ts_utc < $c;", cancellationToken, ("c", metricsCutoff)).ConfigureAwait(false);
+        metrics += await ExecAsync(conn, "DELETE FROM sql_commandlog WHERE start_utc < $c;", cancellationToken, ("c", metricsCutoff)).ConfigureAwait(false);
         long raw = await ExecAsync(conn, "DELETE FROM sql_requests WHERE ts_utc < $c;", cancellationToken, ("c", rawCutoff)).ConfigureAwait(false);
         raw += await ExecAsync(conn, "DELETE FROM sql_queries WHERE to_utc < $c;", cancellationToken, ("c", queryCutoff)).ConfigureAwait(false);
         long snapshots = await ExecAsync(conn, "DELETE FROM sql_snapshots WHERE kind IN ('sql.memory', 'sql.status') AND ts_utc < $c;",

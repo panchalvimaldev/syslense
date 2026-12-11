@@ -13,9 +13,14 @@ internal sealed record IisSiteConfig(
     string LogFormat,
     bool LoggingEnabled,
     IReadOnlyList<string> ConfiguredFields,
-    string? Problem);
+    string? Problem,
+    IReadOnlyList<IisBinding>? Bindings = null,
+    IisRequestFiltering? RequestFiltering = null);
 
-/// <summary>Reads IIS sites and their log settings from <c>applicationHost.config</c> (SPEC §5.2). Pure; never throws for content.</summary>
+/// <summary>
+/// Reads IIS sites, their log settings, bindings and request filtering from <c>applicationHost.config</c>
+/// (SPEC §5). Pure; never throws for content.
+/// </summary>
 internal static class IisConfigReader
 {
     public const string DefaultConfigPath = @"%windir%\System32\inetsrv\config\applicationHost.config";
@@ -81,10 +86,56 @@ internal static class IisConfigReader
                 : !target.Contains("File", StringComparison.OrdinalIgnoreCase) ? $"Logs are written to {target} only, not to files; set logTargetW3C to include File."
                 : null);
 
-            result.Add(new IisSiteConfig(id, name, problem is null ? directory : null, format, enabled, fields, problem));
+            var bindings = site.Element("bindings")?.Elements("binding")
+                .Select(b => new IisBinding(b.Attribute("protocol")?.Value ?? "http", b.Attribute("bindingInformation")?.Value ?? string.Empty))
+                .ToList() ?? [];
+            result.Add(new IisSiteConfig(id, name, problem is null ? directory : null, format, enabled, fields, problem, bindings,
+                RequestFiltering(doc.Root!, name)));
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// File extension filtering for a site: the server-level section, then the <c>&lt;location path="site"&gt;</c>
+    /// section, applied in order (<c>clear</c>, <c>remove</c>, <c>add</c>), as IIS merges them.
+    /// </summary>
+    internal static IisRequestFiltering RequestFiltering(XElement root, string siteName)
+    {
+        var allowUnlisted = true;
+        var rules = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+        var sections = new[] { root }
+            .Concat(root.Elements("location").Where(l => string.Equals(l.Attribute("path")?.Value, siteName, StringComparison.OrdinalIgnoreCase)))
+            .Select(scope => scope.Element("system.webServer")?.Element("security")?.Element("requestFiltering")?.Element("fileExtensions"))
+            .OfType<XElement>();
+        foreach (var section in sections)
+        {
+            if (section.Attribute("allowUnlisted")?.Value is { } unlisted)
+            {
+                allowUnlisted = !string.Equals(unlisted, "false", StringComparison.OrdinalIgnoreCase);
+            }
+
+            foreach (var e in section.Elements())
+            {
+                var ext = e.Attribute("fileExtension")?.Value?.Trim().ToLowerInvariant();
+                switch (e.Name.LocalName)
+                {
+                    case "clear":
+                        rules.Clear();
+                        break;
+                    case "remove" when ext is not null:
+                        rules.Remove(ext);
+                        break;
+                    case "add" when ext is not null:
+                        rules[ext] = !string.Equals(e.Attribute("allowed")?.Value, "false", StringComparison.OrdinalIgnoreCase);
+                        break;
+                }
+            }
+        }
+
+        return new IisRequestFiltering(allowUnlisted,
+            [.. rules.Where(r => !r.Value).Select(r => r.Key).Order(StringComparer.Ordinal)],
+            [.. rules.Where(r => r.Value).Select(r => r.Key).Order(StringComparer.Ordinal)]);
     }
 
     /// <summary>Maps <c>logExtFileFlags</c> ("Date, Time, BytesSent") to W3C field names, in W3C column order.</summary>

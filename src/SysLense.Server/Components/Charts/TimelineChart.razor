@@ -1,5 +1,5 @@
-@* Multi-lane timeline: server-rendered SVG plots sharing one time axis. Drag across any lane to zoom;
-   hover shows the values at that time. The only script is wwwroot/js/timeline.js (local, no CDN). *@
+@* Stacked charts sharing one time axis: server-rendered SVG plots; hover shows the values at that time.
+   The only script is wwwroot/js/timeline.js (local, no CDN). *@
 @implements IAsyncDisposable
 @inject IJSRuntime JS
 
@@ -56,8 +56,7 @@
         }
     </div>
 
-    <div class="tl-overlay" @ref="_overlay" title="Drag to zoom in">
-        <div class="tl-selection" hidden></div>
+    <div class="tl-overlay" @ref="_overlay">
         @if (_hover is { } f)
         {
             <div class="tl-crosshair" style="left: @ChartGeometry.F(f * 100)%"></div>
@@ -84,8 +83,6 @@
 
     [Parameter] public TimeZoneInfo Zone { get; set; } = TimeZoneInfo.Utc;
 
-    [Parameter] public EventCallback<(double From, double To)> OnZoom { get; set; }
-
     protected override void OnParametersSet()
     {
         _ticks = TimeTicks.Generate(Range, Zone);
@@ -108,9 +105,6 @@
         _hover = fraction is < 0 or > 1 ? null : fraction;
         return InvokeAsync(StateHasChanged);
     }
-
-    [JSInvokable]
-    public Task OnSelect(double from, double to) => OnZoom.InvokeAsync((from, to));
 
     private string Readout(ChartSeries s, string unit)
     {

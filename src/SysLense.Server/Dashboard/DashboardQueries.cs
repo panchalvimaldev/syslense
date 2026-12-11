@@ -16,8 +16,6 @@ namespace SysLense.Server.Dashboard;
 internal sealed partial class DashboardQueries(DuckDbStore store, IOptionsMonitor<ServerOptions> options, TimeProvider time)
 {
     public const int TimelineMaxPoints = 480;
-    private static readonly TimeSpan s_sparklineWindow = TimeSpan.FromHours(24);
-    private static readonly TimeSpan s_sparklineBucket = TimeSpan.FromMinutes(15);
 
     public DateTime NowUtc => time.GetUtcNow().UtcDateTime;
 
@@ -35,7 +33,6 @@ internal sealed partial class DashboardQueries(DuckDbStore store, IOptionsMonito
     {
         var now = NowUtc;
         var o = options.CurrentValue;
-        var range = TimeRange.Last(s_sparklineWindow, MinuteAggregatorFloor(now) + TimeSpan.FromMinutes(1));
         var local = LocalAgent.Resolve(o.Agent);
         var agent = local.Agent;
 
@@ -53,20 +50,30 @@ internal sealed partial class DashboardQueries(DuckDbStore store, IOptionsMonito
             health?.Collectors.Where(c => c.Status == CollectorStatus.Failed).Select(c => c.Name).ToList() ?? [],
             health is { Storage.MaxSizeBytes: > 0 } h ? (double)h.Storage.SizeBytes / h.Storage.MaxSizeBytes : null);
 
-        var sparklines = new List<SparklineData>
-        {
-            new("CPU", "%", await Cpu(agent.Id, range, s_sparklineBucket, cancellationToken).ConfigureAwait(false), 100),
-            await MemorySparkline(agent.Id, host, range, cancellationToken).ConfigureAwait(false),
-            new("Disk latency", "ms", await DiskLatencyMax(agent.Id, range, s_sparklineBucket, cancellationToken).ConfigureAwait(false), 10),
-            new("Network", "Mbps", await NetworkTotal(agent.Id, range, s_sparklineBucket, cancellationToken).ConfigureAwait(false), 1),
-        };
-
         var events = await store.GetRecentEventsAsync(agent.Id, 3, cancellationToken).ConfigureAwait(false);
         var advice = Advice(await store.GetLatestIisSitesAsync(agent.Id, cancellationToken).ConfigureAwait(false));
         var (sqlAdvice, sqlProblems) = await SqlHintsAsync(agent.Id, cancellationToken).ConfigureAwait(false);
         var logHints = await LogHintsAsync(agent.Id, now, cancellationToken).ConfigureAwait(false);
-        return new AgentCard(agent, state, health, AgentStateEvaluator.Evaluate(input, now), host, fullest, sparklines, range, events, advice,
+        return new AgentCard(agent, state, health, AgentStateEvaluator.Evaluate(input, now), host, fullest, events, advice,
             sqlAdvice, sqlProblems, logHints, local.Problem);
+    }
+
+    /// <summary>The Overview charts (SPEC §7), in this order; lanes without data (no IIS, no SQL Server) are left out.</summary>
+    private static readonly string[] s_overviewLanes =
+    [
+        "CPU", "Memory", "Available memory", "SQL Server memory (total vs target)", "SQL page life expectancy", "Disk latency (all disks)",
+        "IIS requests (all sites)",
+    ];
+
+    /// <summary>The last 24 hours for the Overview: CPU, RAM, SQL Server memory and page life, disk latency, requests/s.</summary>
+    public async Task<TimelineModel?> GetLast24HoursAsync(CancellationToken cancellationToken)
+    {
+        var range = TimeRange.Last(TimeSpan.FromHours(24), MinuteAggregatorFloor(NowUtc) + TimeSpan.FromMinutes(1));
+        var model = await GetTimelineAsync(Agent.Id, range, cancellationToken).ConfigureAwait(false);
+        return model is null ? null : model with
+        {
+            Lanes = [.. model.Lanes.Where(l => Array.IndexOf(s_overviewLanes, l.Title) >= 0).OrderBy(l => Array.IndexOf(s_overviewLanes, l.Title))],
+        };
     }
 
     public async Task<TimelineModel?> GetTimelineAsync(string agentId, TimeRange range, CancellationToken cancellationToken)
@@ -201,67 +208,6 @@ internal sealed partial class DashboardQueries(DuckDbStore store, IOptionsMonito
                 new ChartSeries("Average", 1, s.AvgTimeMs, ShowBand: true),
             ], 100),
         ];
-    }
-
-    /// <summary>The default timeline window: the last 6 hours, or the last 6 hours of stored data if older.</summary>
-    public async Task<TimeRange> DefaultRangeAsync(string agentId, CancellationToken cancellationToken)
-    {
-        var now = NowUtc;
-        var extent = await store.GetMetricExtentAsync(agentId, cancellationToken).ConfigureAwait(false);
-        var end = extent is { } e && e.To < now - TimeSpan.FromHours(6) ? e.To + TimeSpan.FromMinutes(1) : now;
-        return TimeRange.Last(TimeSpan.FromHours(6), end);
-    }
-
-    private async Task<SparklineData> MemorySparkline(string agentId, HostSnapshotPayload? host, TimeRange range, CancellationToken ct)
-    {
-        var available = await store.GetSeriesAsync(agentId, MetricNames.MemAvailableBytes, string.Empty, range, s_sparklineBucket, ct)
-            .ConfigureAwait(false);
-        if (host is { TotalPhysicalMemoryBytes: > 0 } h)
-        {
-            double total = h.TotalPhysicalMemoryBytes;
-            return new SparklineData("Memory", "%", available.Select(p => p.Map(v => Derived.MemoryUsedPercent(v, total))).ToList(), 100);
-        }
-
-        return new SparklineData("Memory free", "GB", available.Select(p => p.Map(v => v / (1L << 30))).ToList(), 1);
-    }
-
-    private Task<IReadOnlyList<SeriesPoint>> Cpu(string agentId, TimeRange range, TimeSpan bucket, CancellationToken ct) =>
-        store.GetSeriesAsync(agentId, MetricNames.CpuTotalPct, string.Empty, range, bucket, ct);
-
-    private async Task<IReadOnlyList<SeriesPoint>> DiskLatencyMax(string agentId, TimeRange range, TimeSpan bucket, CancellationToken ct)
-    {
-        var read = await store.GetSeriesAsync(agentId, MetricNames.DiskReadLatencyMs, "_Total", range, bucket, ct).ConfigureAwait(false);
-        var write = await store.GetSeriesAsync(agentId, MetricNames.DiskWriteLatencyMs, "_Total", range, bucket, ct).ConfigureAwait(false);
-        return MergeMax(read, write);
-    }
-
-    private async Task<IReadOnlyList<SeriesPoint>> NetworkTotal(string agentId, TimeRange range, TimeSpan bucket, CancellationToken ct)
-    {
-        var inbound = await store.GetSeriesAsync(agentId, MetricNames.NetBytesInPerSec, null, range, bucket, ct).ConfigureAwait(false);
-        var outbound = await store.GetSeriesAsync(agentId, MetricNames.NetBytesOutPerSec, null, range, bucket, ct).ConfigureAwait(false);
-        return Mbps(MergeSum(inbound, outbound));
-    }
-
-    /// <summary>Per bucket, the point-wise maximum of two series (e.g. read vs write latency).</summary>
-    internal static IReadOnlyList<SeriesPoint> MergeMax(IReadOnlyList<SeriesPoint> a, IReadOnlyList<SeriesPoint> b) =>
-        Merge(a, b, (x, y) => new SeriesPoint(x.TimeUtc, Math.Max(x.Avg, y.Avg), Math.Max(x.Min, y.Min), Math.Max(x.Max, y.Max)));
-
-    /// <summary>Per bucket, the sum of two series (e.g. inbound + outbound traffic).</summary>
-    internal static IReadOnlyList<SeriesPoint> MergeSum(IReadOnlyList<SeriesPoint> a, IReadOnlyList<SeriesPoint> b) =>
-        Merge(a, b, (x, y) => new SeriesPoint(x.TimeUtc, x.Avg + y.Avg, x.Min + y.Min, x.Max + y.Max));
-
-    private static List<SeriesPoint> Merge(IReadOnlyList<SeriesPoint> a, IReadOnlyList<SeriesPoint> b, Func<SeriesPoint, SeriesPoint, SeriesPoint> combine)
-    {
-        var byTime = b.ToDictionary(p => p.TimeUtc);
-        var result = new List<SeriesPoint>(Math.Max(a.Count, b.Count));
-        foreach (var p in a)
-        {
-            result.Add(byTime.Remove(p.TimeUtc, out var q) ? combine(p, q) : p);
-        }
-
-        result.AddRange(byTime.Values);
-        result.Sort((x, y) => x.TimeUtc.CompareTo(y.TimeUtc));
-        return result;
     }
 
     private static List<SeriesPoint> Mbps(IReadOnlyList<SeriesPoint> bytesPerSecond) =>

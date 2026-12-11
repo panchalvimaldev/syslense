@@ -281,7 +281,8 @@ public class SqlMappingTests
 
         script.Should().Contain(@"CREATE LOGIN [NT SERVICE\SysLenseAgent] FROM WINDOWS")
             .And.Contain("GRANT VIEW SERVER STATE").And.Contain("GRANT VIEW ANY DEFINITION").And.Contain("GRANT VIEW DATABASE STATE")
-            .And.Contain("GRANT SELECT ON dbo.backupset");
+            .And.Contain("GRANT SELECT ON dbo.backupset").And.Contain("IF OBJECT_ID(N'dbo.CommandLog', N'U') IS NOT NULL")
+            .And.Contain("GRANT SELECT ON dbo.CommandLog");
         script.Should().NotContainAny("sysadmin TO", "ALTER ", "CONTROL", "db_owner", "db_datawriter", "INSERT", "UPDATE", "DELETE");
 
         var odd = SqlSetupScript.Generate("o'b]x", true);

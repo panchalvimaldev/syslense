@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk.Worker">
   <!-- Windows service on the monitored server: collectors, SQLite buffer, read-only pull API, CLI.
-       Must stay tiny (< 1% CPU avg, < 100 MB RAM): no LLM, no heavy analytics here. -->
+       Must stay tiny (< 1% CPU avg, < 150 MB RAM (SPEC §4)): no LLM, no heavy analytics here. -->
   <PropertyGroup>
     <RootNamespace>SysLense.Agent</RootNamespace>
     <AssemblyName>syslense-agent</AssemblyName>

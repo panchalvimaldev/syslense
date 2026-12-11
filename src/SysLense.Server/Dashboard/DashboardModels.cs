@@ -37,14 +37,6 @@ internal sealed record TimelineModel(
     public bool HasData => Lanes.Any(l => l.Series.Any(s => s.Points.Count > 0));
 }
 
-/// <summary>A small 24-hour trend on the Overview.</summary>
-public sealed record SparklineData(string Label, string Unit, IReadOnlyList<SeriesPoint> Points, double FloorMax)
-{
-    public double? Current => Points.Count > 0 ? Points[^1].Avg : null;
-
-    public double? Peak => Points.Count > 0 ? Points.Max(p => p.Max) : null;
-}
-
 /// <summary>One agent on the Overview.</summary>
 internal sealed record AgentCard(
     AgentConfig Agent,
@@ -53,8 +45,6 @@ internal sealed record AgentCard(
     AgentStateResult Evaluation,
     HostSnapshotPayload? Host,
     VolumeSpace? FullestVolume,
-    IReadOnlyList<SparklineData> Sparklines,
-    TimeRange SparklineRange,
     IReadOnlyList<IngestEvent> RecentEvents,
     IReadOnlyList<SiteAdvice> IisAdvice,
     IReadOnlyList<SqlInstanceAdvice> SqlAdvice,

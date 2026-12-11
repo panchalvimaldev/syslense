@@ -216,7 +216,7 @@ internal sealed class SqlCollectorOptions : CollectorOptions
     public IList<SqlInstanceOptions> Instances { get; } = [];
 
     /// <summary>Running requests at least this old are sampled (blocked and blocking ones always are).</summary>
-    public int LongRunningMs { get; set; } = 1000;
+    public int LongRunningMs { get; set; } = 500;
 
     public int MemoryMinutes { get; set; } = 5;
 
@@ -229,6 +229,15 @@ internal sealed class SqlCollectorOptions : CollectorOptions
     public int JobsMinutes { get; set; } = 5;
 
     public int BackupsMinutes { get; set; } = 5;
+
+    /// <summary>
+    /// Databases searched for Ola Hallengren's <c>dbo.CommandLog</c> (read on the backups cadence). Empty means
+    /// <see cref="DefaultCommandLogDatabases"/>; add your own DBA database if the table lives there.
+    /// </summary>
+    public IList<string> CommandLogDatabases { get; } = [];
+
+    /// <summary>Where the Maintenance Solution installs <c>CommandLog</c> by default.</summary>
+    public static IReadOnlyList<string> DefaultCommandLogDatabases { get; } = ["master", "msdb"];
 
     public int ErrorLogMinutes { get; set; } = 1;
 

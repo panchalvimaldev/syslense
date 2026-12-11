@@ -34,7 +34,8 @@ public sealed class LocalDbFixture : IAsyncLifetime
 
         try
         {
-            await ExecAsync("master", $"CREATE DATABASE [{Database}];").ConfigureAwait(false);
+            // LocalDB and Express create databases with AUTO_CLOSE ON: every unpooled connection would restart the database.
+            await ExecAsync("master", $"CREATE DATABASE [{Database}]; ALTER DATABASE [{Database}] SET AUTO_CLOSE OFF;").ConfigureAwait(false);
             await ExecAsync(Database, $"""
                 ALTER DATABASE [{Database}] SET QUERY_STORE = ON (OPERATION_MODE = READ_WRITE, INTERVAL_LENGTH_MINUTES = 1);
                 CREATE TABLE dbo.Orders (Id int IDENTITY PRIMARY KEY, CustomerId int NOT NULL, Note nvarchar(200) NULL, Total money NOT NULL);
@@ -88,18 +89,25 @@ public sealed class LocalDbFixture : IAsyncLifetime
     /// <summary>Runs test set-up SQL (only against the scratch database or to create/drop it).</summary>
     internal async Task ExecAsync(string database, string sql)
     {
+        await using var c = await OpenAsync(database).ConfigureAwait(false);
+#pragma warning disable CA2100 // Test set-up SQL built from constants and a generated database name.
+        await using var cmd = new SqlCommand(sql, c) { CommandTimeout = 120 };
+#pragma warning restore CA2100
+        await cmd.ExecuteNonQueryAsync().ConfigureAwait(false);
+    }
+
+    /// <summary>An open, unpooled read-write connection for test set-up (scratch database or master).</summary>
+    internal async Task<SqlConnection> OpenAsync(string database)
+    {
         var b = new SqlConnectionStringBuilder(SqlTarget.ConnectionString(new SqlInstanceOptions { Name = "TEST", Server = Server! }))
         {
             InitialCatalog = database,
             ApplicationIntent = ApplicationIntent.ReadWrite,
             Pooling = false,
         };
-        await using var c = new SqlConnection(b.ConnectionString);
+        var c = new SqlConnection(b.ConnectionString);
         await c.OpenAsync().ConfigureAwait(false);
-#pragma warning disable CA2100 // Test set-up SQL built from constants and a generated database name.
-        await using var cmd = new SqlCommand(sql, c) { CommandTimeout = 120 };
-#pragma warning restore CA2100
-        await cmd.ExecuteNonQueryAsync().ConfigureAwait(false);
+        return c;
     }
 
     private static async Task<string?> LocalDbPipeAsync()

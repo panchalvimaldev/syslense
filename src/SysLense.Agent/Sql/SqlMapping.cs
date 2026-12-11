@@ -106,6 +106,14 @@ internal static class SqlSetupScript
         sb.AppendLine(CultureInfo.InvariantCulture, $"GRANT VIEW SERVER STATE TO {id};");
         sb.AppendLine(CultureInfo.InvariantCulture, $"GRANT VIEW ANY DEFINITION TO {id};");
         sb.AppendLine("GO");
+        sb.AppendLine("-- Index maintenance log (Ola Hallengren's dbo.CommandLog), where it exists.");
+        sb.AppendLine("IF OBJECT_ID(N'dbo.CommandLog', N'U') IS NOT NULL");
+        sb.AppendLine("BEGIN");
+        sb.AppendLine(CultureInfo.InvariantCulture, $"    IF NOT EXISTS (SELECT 1 FROM sys.database_principals WHERE name = {literal})");
+        sb.AppendLine(CultureInfo.InvariantCulture, $"        CREATE USER {id} FOR LOGIN {id};");
+        sb.AppendLine(CultureInfo.InvariantCulture, $"    EXEC (N'GRANT SELECT ON dbo.CommandLog TO {idInDynamic};');");
+        sb.AppendLine("END");
+        sb.AppendLine("GO");
         sb.AppendLine("USE [msdb];");
         sb.AppendLine(CultureInfo.InvariantCulture, $"IF NOT EXISTS (SELECT 1 FROM sys.database_principals WHERE name = {literal})");
         sb.AppendLine(CultureInfo.InvariantCulture, $"    CREATE USER {id} FOR LOGIN {id};");
@@ -114,8 +122,10 @@ internal static class SqlSetupScript
             sb.AppendLine(CultureInfo.InvariantCulture, $"GRANT SELECT ON dbo.{table} TO {id};");
         }
 
+        sb.AppendLine(CultureInfo.InvariantCulture, $"IF OBJECT_ID(N'dbo.CommandLog', N'U') IS NOT NULL EXEC (N'GRANT SELECT ON dbo.CommandLog TO {idInDynamic};');");
+
         sb.AppendLine("GO");
-        sb.AppendLine("-- Every online, writable user database: a user with VIEW DATABASE STATE (index usage, Query Store).");
+        sb.AppendLine("-- Every online, writable user database: a user with VIEW DATABASE STATE (index usage, Query Store), and dbo.CommandLog where it exists.");
         sb.AppendLine("USE [master];");
         sb.AppendLine("DECLARE @db sysname, @sql nvarchar(max);");
         sb.AppendLine("DECLARE dbs CURSOR LOCAL FAST_FORWARD FOR");
@@ -127,7 +137,8 @@ internal static class SqlSetupScript
         sb.AppendLine("    SET @sql = N'USE ' + QUOTENAME(@db) + N';");
         sb.AppendLine(CultureInfo.InvariantCulture, $"        IF NOT EXISTS (SELECT 1 FROM sys.database_principals WHERE name = {literalInDynamic})");
         sb.AppendLine(CultureInfo.InvariantCulture, $"            CREATE USER {idInDynamic} FOR LOGIN {idInDynamic};");
-        sb.AppendLine(CultureInfo.InvariantCulture, $"        GRANT VIEW DATABASE STATE TO {idInDynamic};';");
+        sb.AppendLine(CultureInfo.InvariantCulture, $"        GRANT VIEW DATABASE STATE TO {idInDynamic};");
+        sb.AppendLine(CultureInfo.InvariantCulture, $"        IF OBJECT_ID(N''dbo.CommandLog'', N''U'') IS NOT NULL EXEC (N''GRANT SELECT ON dbo.CommandLog TO {idInDynamic.Replace("'", "''", StringComparison.Ordinal)};'');';");
         sb.AppendLine("    EXEC sys.sp_executesql @sql;");
         sb.AppendLine("    FETCH NEXT FROM dbs INTO @db;");
         sb.AppendLine("END");

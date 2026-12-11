@@ -25,6 +25,9 @@ internal sealed record IngestEvent(string AgentId, DateTime TimestampUtc, string
 /// <summary>Rows removed by a retention pass.</summary>
 internal sealed record RetentionResult(long Metrics, long RawSamples, long Snapshots, long UnknownBatches, long Events);
 
+/// <summary>Outcome of the size cap: whole days deleted, space used afterwards, and whether it is still over the cap (only the protected recent days left).</summary>
+internal sealed record SizeCapResult(int DaysRemoved, long UsedBytes, bool StillOver);
+
 /// <summary>Known ingest event kinds.</summary>
 internal static class IngestEventKinds
 {

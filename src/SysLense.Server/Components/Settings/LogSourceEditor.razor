@@ -1,15 +1,8 @@
-@page "/logs/wizard"
+@* Builds a custom log source (SPEC §5): paste sample lines, adjust the format, check the result, then save it to the Agent's
+   configuration. The sample is never stored or sent anywhere. Used by the Settings page. *@
 @using System.Globalization
 @using SysLense.Contracts.Payloads
 @using SysLense.Core.Logs
-
-<PageTitle>Log source wizard · SysLense</PageTitle>
-
-<div class="page-head">
-    <h1>Log source wizard</h1>
-    <span class="muted small">Define how the agent reads an application's log files. Paste sample lines, adjust, check the result, then
-        apply the definition on the agent. Nothing here is saved or sent anywhere.</span>
-</div>
 
 <section class="panel">
     <h2>1. Sample lines</h2>
@@ -172,7 +165,7 @@
 </section>
 
 <section class="panel">
-    <h2>5. Apply on the agent</h2>
+    <h2>5. Save to the Agent</h2>
     <div class="wiz-grid">
         <label>Source name
             <input @bind="_name" @bind:event="oninput" @bind:after="Retest" placeholder="e.g. OrderService" />
@@ -184,10 +177,31 @@
             <input class="mono" @bind="_filePattern" @bind:event="oninput" @bind:after="Retest" placeholder="*.log" />
         </label>
     </div>
-    <p class="muted small">Save this as <code>source.json</code> on the monitored server and run, from an elevated prompt:
-        <code>syslense-agent applog-add --file source.json</code>. The agent checks the definition again, adds it to its
-        configuration and starts reading within a minute. Check it there with <code>syslense-agent applog-test --source @(string.IsNullOrWhiteSpace(_name) ? "<name>" : _name)</code>.</p>
-    <pre class="wiz-json">@_json</pre>
+    <div class="toolbar">
+        <button type="button" class="primary" @onclick="SaveAsync">Save source</button>
+        <span class="muted small">A source with the same name is replaced. The Agent checks the definition again and starts reading within a minute.</span>
+    </div>
+    @if (_saveErrors is { Count: > 0 } errors)
+    {
+        <div class="notice error">
+            Not saved:
+            <ul>
+                @foreach (var e in errors)
+                {
+                    <li>@e</li>
+                }
+            </ul>
+        </div>
+    }
+    else if (_savedName is not null)
+    {
+        <div class="notice">Saved log source <b>@_savedName</b>.</div>
+    }
+    <details>
+        <summary class="small">Definition (JSON)</summary>
+        <p class="muted small">The same definition can be added on the server with <code>syslense-agent applog-add --file source.json</code>.</p>
+        <pre class="wiz-json">@_json</pre>
+    </details>
 </section>
 
 @code {
@@ -210,8 +224,31 @@
     private IReadOnlyList<(string Preset, double Share)>? _detected;
     private LogSourceTestResult? _result;
     private string _json = string.Empty;
+    private IReadOnlyList<string>? _saveErrors;
+    private string? _savedName;
+
+    /// <summary>Saves the source; returns why it was not saved (empty when saved).</summary>
+    [Parameter, EditorRequired] public Func<AppLogSourceOptions, Task<IReadOnlyList<string>>> Save { get; set; } = null!;
 
     protected override void OnInitialized() => Retest();
+
+    private async Task SaveAsync()
+    {
+        _savedName = null;
+        if (string.IsNullOrWhiteSpace(_name) || string.IsNullOrWhiteSpace(_folder))
+        {
+            // The preview fills in example values; a saved source needs real ones.
+            _saveErrors = ["Enter the source name and the folder of its log files."];
+            return;
+        }
+
+        var draft = Draft();
+        _saveErrors = await Save(draft);
+        if (_saveErrors.Count == 0)
+        {
+            _savedName = draft.Name;
+        }
+    }
 
     private AppLogSourceOptions Draft()
     {

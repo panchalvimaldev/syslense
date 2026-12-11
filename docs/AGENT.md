@@ -40,7 +40,7 @@ Other commands:
 | `syslense-agent sql-remove --name <n>` | Stop monitoring a configured instance. Needs elevation |
 | `syslense-agent sql-list` | List configured and discovered instances, with problems such as "only shared memory is enabled" |
 | `syslense-agent sql-test [--name <n>]` | Connect as the current user and report login, version, permissions and readable databases |
-| `syslense-agent applog-add [--file <source.json>]` | Add or replace a custom log source, e.g. from the Server's log source wizard (see [Application logs](#application-logs)). Needs elevation |
+| `syslense-agent applog-add [--file <source.json>]` | Add or replace a custom log source, e.g. the JSON shown by the App's log source editor (Settings), which can also save it directly (see [Application logs](#application-logs)). Needs elevation |
 | `syslense-agent applog-remove --name <n>` | Remove a custom log source. Needs elevation |
 | `syslense-agent applog-test --source <n> [--file <path>] [--show <n>]` | Show how a source reads a file: entries, events, job runs. Changes nothing |
 
@@ -107,6 +107,10 @@ as a custom field: the first address in it is then used as the client.
 The collector cannot read server-wide central logging, non-W3C formats or ETW-only logging. Each such site
 appears in the sites snapshot with the reason.
 
+The sites snapshot also carries each site's bindings (protocol and `ip:port:host`) and its request filtering
+for file extensions: the server-wide `requestFiltering/fileExtensions` merged with the site's `<location>`
+section. A site's own `web.config` is not read.
+
 ### SQL Server collector
 
 The collector only reads. Every query runs with `LOCK_TIMEOUT 5000`, READ UNCOMMITTED, `DEADLOCK_PRIORITY LOW`
@@ -127,7 +131,9 @@ is enabled. Enable TCP/IP or Named Pipes…". Accepted addresses:
 yourself as sysadmin; re-run it after creating new databases. It grants:
 - VIEW SERVER STATE and VIEW ANY DEFINITION;
 - SELECT on the msdb job and backup tables;
-- in each user database, a user with VIEW DATABASE STATE.
+- in each user database, a user with VIEW DATABASE STATE;
+- SELECT on `dbo.CommandLog` (Ola Hallengren's maintenance log) in master, msdb and each user database where
+  the table exists. Re-run the script after upgrading to allow it.
 
 The default login is the service SID `NT SERVICE\SysLenseAgent` (Windows authentication). For a SQL login, use
 `sql-setup --sql-login`, then:
@@ -152,6 +158,7 @@ a user, are reported in the instance status; the data they cover is skipped.
 | SQL Agent jobs, steps (passwords masked), schedules, notification, history coverage | Checked every `JobsMinutes` (5); sent when changed, at least daily | `sql.jobs` |
 | New job history rows (first run: last 7 days) | `JobsMinutes` | `sql.jobhistory` |
 | New backups from msdb (first run: last 30 days) | `BackupsMinutes` (5) | `sql.backups` |
+| New rows of `dbo.CommandLog` (index and statistics maintenance: object, index, operation, start/end, error, page count, fragmentation), in each database of `CommandLogDatabases` where the table exists (first run: last 30 days). A table the login cannot read is reported once as degraded | `BackupsMinutes` | `sql.commandlog` |
 | Error log: severity ≥ 16, I/O problems, deadlocks, restarts, memory paging, failed logins (reason only). Local instances only; read from the ERRORLOG file | `ErrorLogMinutes` (1) | `sql.errorlog` |
 | Index usage, sizes, definitions and missing-index suggestions per database | Daily, in the off-peak window | `sql.indexes` |
 | Fragmentation (LIMITED, indexes ≥ `FragmentationMinPages`) and heap forwarded records (DETAILED up to `HeapDetailedMaxPages`, else SAMPLED) | Weekly on `FragmentationDay`, off-peak | `sql.fragmentation` |
@@ -161,11 +168,12 @@ a user, are reported in the instance status; the data they cover is skipped.
 |---|---|---|
 | `AutoDiscover` | true | Monitor local instances without configuration |
 | `Instances` | [] | `Name`, `Server`, `Enabled`, `Authentication` (Windows/Sql), `UserName`, `PasswordProtected`, `Encrypt` (Optional/Mandatory/Strict), `TrustServerCertificate`, `IncludeDatabases`, `ExcludeDatabases` |
-| `LongRunningMs` | 1000 | |
+| `LongRunningMs` | 500 | Shorter requests are only sampled when blocked or blocking (D-085) |
 | `TopQueries` | 50 | Per ranking per interval |
 | `OffPeakStartHour` / `OffPeakEndHour` | 1 / 5 | Agent machine local time; the window may wrap past midnight |
 | `FragmentationDay` | Sunday | |
 | `IncludeSystemDatabases` | false | For index collection |
+| `CommandLogDatabases` | [] = `master`, `msdb` | Databases where `dbo.CommandLog` is looked for |
 | `CommandTimeoutSeconds` / `MaintenanceCommandTimeoutSeconds` | 30 / 1800 | |
 
 LocalDB, and servers whose performance counters are disabled, have no `sys.dm_os_performance_counters` rows.
@@ -231,7 +239,7 @@ by the `MaxEntriesPerMinute` cap). A status per source is sent on change and hou
 matched, bytes behind, lines rejected, problems.
 
 **Presets.** Only generic, widely used layouts are built in (D-066). Anything else is a `Pattern` of your own.
-The easiest way to write one is the Server's **log source wizard** (`/logs/wizard`).
+The easiest way to write one is the App's **log source editor** (Settings → Custom log sources), which saves it into `agent.json` for you (D-086).
 
 | Preset | Lines |
 |---|---|
@@ -332,15 +340,16 @@ Collector-wide (`Collectors:AppLogs:…`):
 **Add, check and remove sources** (elevated prompt for add/remove):
 
 ```powershell
-syslense-agent applog-add --file source.json      # e.g. the JSON the log source wizard generated; stdin without --file
+syslense-agent applog-add --file source.json      # e.g. the JSON the App's log source editor shows; stdin without --file
 syslense-agent applog-test --source Exporter      # newest file of the source
 syslense-agent applog-test --source Exporter --file C:\temp\sample.log --show 30
 syslense-agent applog-remove --name Exporter
 ```
 
 `applog-add` checks the definition exactly as the service does and adds it to `agent.json`, replacing a source
-with the same name. Other settings are kept. The running service picks the change up. The Server never pushes
-configuration to an agent: the agent API stays read-only (D-073).
+with the same name. Other settings are kept. The App's Settings page does the same (D-086). The service
+picks the change up while running. If the new file is invalid, it keeps its previous settings, logs the errors and
+reports the `applogs` collector as degraded until the file is fixed. The agent API stays read-only.
 
 `applog-test` shows:
 - how many lines parse and which match nothing;

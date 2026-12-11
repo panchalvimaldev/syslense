@@ -555,7 +555,7 @@ in-house tool.
 - Core stays free of Agent, Server, ASP.NET, SqlClient and EventLog references (ArchitectureTests). The agent's
   footprint is unchanged: Core adds no packages.
 
-**D-073 — The log source wizard generates configuration; it never pushes it.** Phase 5 (user decision:
+**D-073 — The log source wizard generates configuration; it never pushes it.** *(Changed by D-086: the App now saves sources into agent.json.)* Phase 5 (user decision:
 "Generate config").
 - The wizard runs on the Server, tests the definition live against pasted lines, and outputs JSON plus the
   `syslense-agent applog-add --file source.json` command.
@@ -611,7 +611,7 @@ unused column; new buffers do not create it).
 **D-079 — One retention setting: `Retention:Days` = 45.** Phase 5.1 (SPEC §4).
 - It replaces the four Phase 2–5 settings (metrics 396 days, raw samples 30, query statistics 90, unknown
   batches 90). Long-term history is out of v1 scope (SPEC §1.2), so there is no Parquet archiving.
-- **Deferred:** the "size-capped" part of SPEC §4 for the App's DuckDB store. It comes with the hardening in a
+- **Deferred (done in M2, D-088):** the "size-capped" part of SPEC §4 for the App's DuckDB store. It comes with the hardening in a
   later phase, once real database sizes are measured. The Agent's buffer already has a size cap.
 - The Agent's buffer keeps its own 14-day rolling retention: it is a buffer, not the analysis store.
 
@@ -632,3 +632,153 @@ The UI and docs say "App".
   documentation-range IP addresses, which only fixtures use.
 - Real names must never be committed, not even in a test. Whoever knows them can list them, one per line, in
   the git-ignored `tests/forbidden-names.local.txt`; the test adds them when the file exists.
+
+**D-083 — `Microsoft.Bcl.Cryptography` is pinned to 10.0.16.** Phase M2 (advisory GHSA-jhxf-6qff-p2jg, CVE-2026-128145).
+- 10.0.0–10.0.15 has a high-severity denial-of-service advisory. 10.0.15 came in transitively through
+  `Microsoft.Data.SqlClient` 8.0.0, so restore failed (NU1903 is an error: warnings are errors).
+- Fixed by central transitive pinning in `Directory.Packages.props`, with no `NoWarn` and no SqlClient upgrade.
+  `dotnet list package --vulnerable --include-transitive` now reports nothing for every project.
+- The same advisory covers the .NET runtime up to 10.0.15. Build and run on runtime/SDK 10.0.16 or later; a
+  self-contained publish bundles the runtime of the SDK that builds it.
+
+**D-084 — Root cause of the flaky `PlanCache_AndStatementTexts_AreRedacted`.** Phase M2.
+- The test ran a query, then read the plan cache and expected to find it. Under memory pressure SQL Server
+  evicts unused plans within seconds. On the development machine (0.9 GB of 15.8 GB RAM free) LocalDB's plan
+  cache was trimmed every second: polling `sys.dm_exec_query_stats` showed 0 plans while LocalDB reported
+  "available physical memory is running low". The test only passed when the read beat the eviction.
+- A second cause of slowness: LocalDB and Express create databases with `AUTO_CLOSE ON`, so every unpooled
+  connection restarted the test database.
+- **Fix (no retry, no skip):** the test keeps its query's plan in use while it reads. One connection runs the
+  query followed by `WAITFOR DELAY`; a plan of an executing batch cannot be evicted. The test waits until that
+  session is in `WAITFOR`, reads the cache, then cancels the batch. `GROUP BY` keeps simple parameterization
+  from rewriting the cached text. The fixture sets `AUTO_CLOSE OFF`.
+- **Proof:** the whole Agent test assembly (364 tests) passed 20 runs in a row.
+
+**D-085 — Long-running SQL requests: threshold 500 ms.** Phase M2 (user decision Q3).
+The existing filter stays (only requests that are long-running, blocked or blocking are stored);
+`Collectors:Sql:LongRunningMs` defaults to 500 instead of 1000.
+
+**D-086 — The App saves custom log sources into the Agent's configuration.** Phase M2 (user decision Q4).
+**Changes D-073.**
+- Settings → Custom log sources hosts the log source editor (the former wizard). **Save** validates the source
+  with `AppLogSourceRules` (`SysLense.Core`, shared with the Agent), then writes it into `agent.json`
+  (`AgentConfigWriter`). Only `SysLense:Collectors:AppLogs:Sources` changes; API key, certificate and SQL
+  settings are kept. The file is written to a temporary file and replaced in one step, with an ACL that gives
+  only Administrators and SYSTEM (the Agent's service account) access. **Remove** deletes a source.
+- The pull API stays read-only; the App writes the file, not an endpoint.
+- **The Agent validates on reload and keeps the old configuration if the new one is invalid**
+  (`LiveAgentOptions`). The rejection is logged and shown as a degraded `applogs` collector until the file is
+  fixed. Before M2 the log collector read its options once at start, so "picks up changes automatically" was
+  not true, and an invalid reload would have made the options monitor throw.
+- The log collector now runs even when no source is configured, so a source saved later is read without a
+  restart.
+- `syslense-agent applog-add/remove` keep working the same way.
+
+**D-087 — Two services and continuous collection stay.** Phase M2 (user decisions Q1, Q2).
+- The Agent and the App remain two Windows services linked over 127.0.0.1 (pinned TLS, API key). "One install"
+  (SPEC §9) is handled by packaging in Phase R.
+- IIS logs, SQL Agent jobs, Windows events, scheduled tasks and custom logs stay continuously collected and
+  imported. Checks read on demand only what is not collected (SPEC §5 gaps).
+- The web UI listens on 127.0.0.1 only by default (`Ui:BindAddress`; anything else needs `Ui:AllowRemote`).
+  Windows sign-in comes in Phase H.
+
+**D-088 — The App's store is size-capped: `Retention:MaxSizeMb` = 2048.** Phase M2. Completes D-079.
+- Every `Retention:IntervalHours` (6), after age retention (45 days), `RetentionService` measures the space used by data
+  (`pragma_database_size`: used blocks × block size, after a checkpoint so the WAL is counted). While it is over
+  the cap, the oldest whole day of every kind of data is deleted, one day at a time.
+- The most recent day is never deleted, so a cap set too low cannot empty the store; the service then logs a
+  warning. Freed blocks are reused by DuckDB, so the file stops growing rather than shrinking.
+- Range 64–1,048,576 MB.
+
+**D-089 — The UI has three pages.** Phase M2 (SPEC §7).
+- **Overview:** the server card (state, warnings, IIS/SQL/log hints, fullest volume) and the last 24 hours as
+  charts: CPU, memory, SQL Server memory (total vs target), page life expectancy, disk latency, IIS
+  requests/s. Lanes without data (no IIS, no SQL Server) are left out. A "latest health check" placeholder links
+  to the Health check page. The sparklines are gone; the chart has hover only (no drag-to-zoom).
+- **Health check:** a placeholder until Phase H.
+- **Settings:** custom log sources (D-086); pointers for SQL Server setup; data kept (retention days and size
+  cap); a placeholder for business hours, thresholds and notes.
+- Deleted: the Timeline, Requests, SQL Server and Events & logs pages, `RequestTable`, `SampleTable`,
+  `Sparkline`, `TimeRangeQuery` and the zoom code in `timeline.js`. Their queries in `DashboardQueries*` stay;
+  the checks of Phase T use them, and their data is now tested directly on the queries.
+- `SysLense.AI` and `SysLense.AI.Tests` are deleted (no built-in AI).
+
+**D-090 — How "no outbound connections" is tested.** Phase M2 (SPEC §11.3).
+- `NoOutboundConnectionsTests` (Server tests) runs the real Agent: every collector reading this machine, and
+  the pull API on 127.0.0.1 HTTPS. It also runs the real App, pulling every 10 s and rendering all three pages.
+  It waits until every collector has run and the App has imported.
+- An `EventListener` records the runtime's own telemetry, process-wide: socket connects (`System.Net.Sockets`),
+  DNS lookups (`System.Net.NameResolution`) and HTTP requests (`System.Net.Http`). Each target must be on this
+  machine: loopback, an address of one of its own network interfaces, or its own name. An empty host name
+  is how the runtime asks for its own addresses, so it counts as local.
+- The test also requires that the loopback pull was seen, so an audit that records nothing fails.
+- The health check joins the cycle when it exists (Phase H).
+
+**D-091 — Test runs send no telemetry; the IIS parsing speed test measures CPU time.** Phase M2.
+- On its first full `dotnet test` run, `NoOutboundConnectionsTests` failed on a real connection to an Azure
+  address on port 443. The call stack showed it was not SysLense: xunit v3 runs on Microsoft.Testing.Platform, and
+  its telemetry extension (`Microsoft.Testing.Extensions.Telemetry`, via Application Insights) sends usage data
+  from inside the test process when started by `dotnet test`.
+- `tests/Directory.Build.targets` removes that extension's `TestingPlatformBuilderHook`, so it is never
+  registered. This works on every machine without an environment variable.
+- The audit now records the call stack of every outbound connect, so a failure names its cause.
+- `SiteLogTailTests.ParsesAHundredThousandLines_Quickly` measured wall-clock time. It took about 2 s alone, and
+  14 s when the new end-to-end test ran the real collectors in parallel. It now measures the process's CPU time
+  (`Environment.CpuUsage`), which is what the < 1% CPU target is about. Its class runs alone in its assembly. The
+  10 s limit is unchanged.
+
+**D-092 — Toolbox design.** Phase T (SPEC §5).
+- The contract (`ICheck`, `CheckRequest`, `CheckResult`, limits) and all pure logic live in `SysLense.Core/Toolbox`
+  and are unit-tested there. The checks live in `SysLense.Server/Toolbox`: thin classes that read the App's
+  DuckDB store and call the Core helpers. They reuse the existing store queries where they fit; for the rest
+  the store has one SELECT-only helper (`DuckDbStore.ReadAsync`), so each check keeps its own query next to its
+  logic instead of adding ~15 single-use store methods.
+- Checks read the local Agent's data (`LocalAgent.Id`; SPEC §2, one server). SQL Server results are grouped per
+  instance.
+- Window: default the last 24 hours, at most 45 days (a longer request is shortened, with a note); `from` must be
+  before `to`. Lists: 10 rows by default, 100 at most; statement and message texts are clipped.
+- A missing source gives `available: false` and a reason, never an exception. `ToolboxRunner` also turns any
+  failure or a run over 30 s into "not available". Typical runs on the test data take well under 1 s.
+- Result data is plain objects written as JSON with reflection (`ToolboxJson`), allowed in the App (not
+  trimmed). The health check (Phase H) and "Copy for AI" will use the same results.
+- The developer page `/dev/toolbox` is a normal page that is not in the menu. Its parameters are query-string
+  values, so a GET renders the result (used by the smoke test). It has the same protection as the rest of the
+  UI (127.0.0.1 only by default; sign-in in Phase H).
+
+**D-093 — Toolbox heuristics and thresholds.** Phase T. All are generic: no product, customer or path names.
+- `find_spikes` periods: CPU ≥ 80%, memory ≥ 90% of RAM used, disk latency ≥ 20 ms (worse of read and write);
+  network uses the window's own p95. Minutes up to 2 apart join one period; periods rank by peak × length.
+  Page life: drops of 50% or more against the highest value of the previous 30 minutes, merged within that time.
+- `resource_summary`: statistics over per-minute averages; the peak is the highest per-minute maximum. Bytes
+  moved = per-minute rate × 60 s; the monthly figure scales the minutes with data to 30 days.
+- `iis_scanners`: clients with 20 or more 404s. Path classes: backup/archive files (extensions such as `.bak`,
+  `.old`, `.zip`, `.7z`, `.tar`, `.gz`, `.sql`, `.mdf`, `.dump`, or a file name containing backup, bak, dump or
+  archive); hidden files (`.git`, `.svn`, `.env`, `.htaccess`, `.ssh` and similar path segments, and `web.config`);
+  admin pages (`wp-admin`, `wp-login.php`, `phpmyadmin`, `admin.php`, `xmlrpc.php`, `cgi-bin`). Risky extensions =
+  the backup/archive extensions plus `.config`, `.log`, `.env`, `.ps1`, `.bat`, `.cmd`.
+- `iis_config`: an http/https binding without a host name answers any name: on all unassigned addresses (`*`
+  or empty) or on one IP ("bare IP").
+- `sql_jobs`: "succeeded with error text" = a succeeded step whose message has severity ≥ 11 or contains
+  "error" or "failed". Overlaps: job outcomes of different jobs overlapping by 1 minute or more.
+- `sql_index_usage`: unused = nonclustered, not unique, not a primary key, not disabled, no seeks, scans or
+  lookups since SQL Server started. Temporary-looking names: a name part `tmp`, `temp`, `test`, `copy`, `old`,
+  `new`, `bak`, `todo`, `delete me` or `dta` (alone or followed by digits), and the tuning-advisor prefixes `_dta_`
+  and `missing_index`.
+- `sql_index_maintenance` without CommandLog: SQL Agent jobs or steps whose names contain index, reorg,
+  rebuild, maint, optimize/optimise or statistic.
+- `end_of_support`: dates as published by the vendor, table dated 2026-12-11; "ending soon" = extended support
+  ends within 365 days. The check notes when the table is more than a year old.
+
+**D-094 — Bindings, request filtering and CommandLog are collected by the Agent.** Phase T.
+- STATUS §5 planned to read them on demand. Decision Q2 keeps continuous reading, with on-demand reads only for
+  gaps, and an on-demand path would need a new Agent API. They are small and change rarely, so the Agent sends
+  them with what it already collects:
+  - Bindings and request filtering ride in the hourly IIS sites snapshot (new optional fields; older Apps
+    ignore them). The server-wide `system.webServer/security/requestFiltering/fileExtensions` is merged with the
+    site's `<location>` (`clear`, `remove`, `add allowed=…`, `allowUnlisted`). `web.config` files are not read.
+  - `dbo.CommandLog` is read on the backups cadence, by ID cursor, per database in `CommandLogDatabases`
+    (default `master`, `msdb`); the first read goes back as far as the backups backfill. The probe checks the
+    table exists and the login may SELECT it; otherwise nothing is read. Error messages are masked like job
+    step messages.
+- The `sql-setup` script grants SELECT on `dbo.CommandLog` only where the table exists, through `EXEC`, so the
+  script still runs on servers without it.

@@ -83,26 +83,6 @@ public class ChartGeometryTests
     }
 }
 
-public class DashboardMergeTests
-{
-    private static readonly DateTime T0 = new(2025, 11, 25, 10, 0, 0, DateTimeKind.Utc);
-
-    [Fact]
-    public void MergeSum_AddsMatchingBuckets_AndKeepsUnmatchedOnes()
-    {
-        var a = new[] { new SeriesPoint(T0, 1, 1, 1), new SeriesPoint(T0.AddMinutes(1), 2, 2, 2) };
-        var b = new[] { new SeriesPoint(T0.AddMinutes(1), 10, 5, 20), new SeriesPoint(T0.AddMinutes(2), 3, 3, 3) };
-
-        DashboardQueries.MergeSum(a, b).Should().Equal(
-            new SeriesPoint(T0, 1, 1, 1), new SeriesPoint(T0.AddMinutes(1), 12, 7, 22), new SeriesPoint(T0.AddMinutes(2), 3, 3, 3));
-    }
-
-    [Fact]
-    public void MergeMax_TakesThePointwiseMaximum() =>
-        DashboardQueries.MergeMax([new SeriesPoint(T0, 1, 0, 9)], [new SeriesPoint(T0, 4, 2, 5)])
-            .Should().Equal(new SeriesPoint(T0, 4, 2, 9));
-}
-
 /// <summary>The whole host (DI, configuration, DuckDB, Blazor) rendering pages over an in-memory server.</summary>
 public sealed class UiSmokeTests : IAsyncDisposable
 {
@@ -139,8 +119,46 @@ public sealed class UiSmokeTests : IAsyncDisposable
         html.Should().Contain("Not collecting yet").And.Contain("not installed on this server").And.Contain("syslense-agent install")
             .And.NotContain("agent add", "there is nothing to register: the App finds the local Agent");
         html.Should().NotContain("agent-select\" value=\"local\"", "there is no server picker");
-        (await client.GetStringAsync(new Uri("/timeline", UriKind.Relative), _ct)).Should().Contain("<h1>Timeline</h1>");
+        html.Should().Contain("No data in the last 24 hours yet").And.Contain("No health check has been run yet");
     }
+
+    [Fact]
+    public async Task TheMenu_HasExactlyThePagesOfSpec7_AndTheRemovedPagesAreGone()
+    {
+        var client = await StartAsync();
+
+        var html = await client.GetStringAsync(new Uri("/", UriKind.Relative), _ct);
+        var nav = html[html.IndexOf("<nav", StringComparison.Ordinal)..html.IndexOf("</nav>", StringComparison.Ordinal)];
+        System.Text.RegularExpressions.Regex.Matches(nav, "href=\"([^\"]*)\"").Select(m => m.Groups[1].Value)
+            .Should().Equal("", "health-check", "settings");
+        foreach (var removed in new[] { "/timeline", "/requests", "/sql", "/events", "/logs/wizard" })
+        {
+            (await client.GetAsync(new Uri(removed, UriKind.Relative), _ct)).StatusCode.Should().Be(HttpStatusCode.NotFound, removed);
+        }
+    }
+
+    [Fact]
+    public async Task DevToolbox_ListsEveryCheck_RunsOneFromTheQuery_AndIsNotInTheMenu()
+    {
+        var client = await StartAsync();
+
+        var page = await client.GetStringAsync(new Uri("/dev/toolbox", UriKind.Relative), _ct);
+        page.Should().Contain("<h1>Toolbox</h1>").And.Contain("value=\"server_overview\"").And.Contain("value=\"end_of_support\"").And.NotContain("id=\"result\"");
+
+        var run = await client.GetStringAsync(new Uri("/dev/toolbox?check=find_spikes&metric=cpu&run=true", UriKind.Relative), _ct);
+        run.Should().Contain("id=\"result\"").And.Contain("not available").And.Contain("No CPU data").And.Contain("&quot;available&quot;: false");
+
+        var badTime = await client.GetStringAsync(new Uri("/dev/toolbox?check=resource_summary&from=yesterday&run=true", UriKind.Relative), _ct);
+        badTime.Should().Contain("Times must look like").And.NotContain("id=\"result\"");
+
+        var home = await client.GetStringAsync(new Uri("/", UriKind.Relative), _ct);
+        home.Should().NotContain("dev/toolbox");
+    }
+
+    [Fact]
+    public async Task HealthCheck_IsAPlaceholderUntilPhaseH() =>
+        (await (await StartAsync()).GetStringAsync(new Uri("/health-check", UriKind.Relative), _ct))
+            .Should().Contain("<h1>Health check</h1>").And.Contain("Not available yet");
 
     [Fact]
     public async Task Pages_SendSecurityHeaders_AndReferenceOnlyLocalAssets()
@@ -162,7 +180,7 @@ public sealed class UiSmokeTests : IAsyncDisposable
         (await (await StartAsync()).GetAsync(new Uri("/nope", UriKind.Relative), _ct)).StatusCode.Should().Be(HttpStatusCode.NotFound);
 
     [Fact]
-    public async Task WithData_OverviewAndTimelineRenderTheAgent()
+    public async Task WithData_TheOverviewShowsTheServerAndItsLast24Hours()
     {
         // Disabled: the host's real scheduler must not race this test by recording pull failures for the fake agent.
         var agent = NewAgent();
@@ -177,17 +195,14 @@ public sealed class UiSmokeTests : IAsyncDisposable
         await store.RecordAttemptAsync(agent.Id, now, null, _ct);
 
         var overview = await client.GetStringAsync(new Uri("/", UriKind.Relative), _ct);
-        overview.Should().Contain(agent.Name).And.Contain("Disabled").And.Contain("WEB01").And.Contain("44.0%");
-
-        var from = minute.AddMinutes(-30).ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture);
-        var to = minute.AddMinutes(30).ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture);
-        var timeline = await client.GetStringAsync(new Uri($"/timeline?agent={agent.Id}&from={from}&to={to}&tz=utc", UriKind.Relative), _ct);
-        timeline.Should().Contain("tl-lane").And.Contain("CPU").And.Contain("Network").And.Contain("class=\"line c0\" d=\"M");
-        timeline.Should().Contain("UTC");
+        overview.Should().Contain(agent.Name).And.Contain("Disabled").And.Contain("WEB01").And.Contain("Last 24 hours")
+            .And.Contain("tl-lane").And.Contain("CPU").And.Contain("Disk latency (all disks)").And.Contain("44.0%")
+            .And.Contain("class=\"line c0\" d=\"M");
+        overview.Should().NotContain("Network (all adapters)", "the Overview shows the SPEC §7 charts only");
     }
 
     [Fact]
-    public async Task WithIisData_RequestsPageAndTimelineLanesRender()
+    public async Task WithIisData_TheOverviewHasRequestsAndAdvice_AndTheRequestsQueryKeepsItsData()
     {
         var agent = NewAgent();
         agent.Enabled = false;
@@ -211,31 +226,34 @@ public sealed class UiSmokeTests : IAsyncDisposable
             ]), ContractsJsonContext.Default.IisSamplesPayload),
             Item(3, BatchKinds.IisSites, sites, ContractsJsonContext.Default.IisSitesPayload)), now, _ct);
 
-        var requests = await client.GetStringAsync(new Uri($"/requests?agent={agent.Id}&tz=utc", UriKind.Relative), _ct);
-        requests.Should().Contain("IIS-CFG-001").And.Contain("appcmd.exe set site").And.Contain("/Orders/GetInvoicePdf/{id}")
-            .And.Contain("203.0.113.10").And.Contain("Recent server errors");
+        var overview = await client.GetStringAsync(new Uri("/", UriKind.Relative), _ct);
+        overview.Should().Contain("IIS-CFG-001").And.Contain("IIS requests (all sites)").And.NotContain("IIS time-taken");
 
-        (await client.GetStringAsync(new Uri("/", UriKind.Relative), _ct)).Should().Contain("IIS-CFG-001");
-
-        var from = TimeRangeQuery.Format(minute.AddMinutes(-30));
-        var to = TimeRangeQuery.Format(minute.AddMinutes(30));
-        var timeline = await client.GetStringAsync(new Uri($"/timeline?agent={agent.Id}&from={from}&to={to}&tz=utc", UriKind.Relative), _ct);
-        timeline.Should().Contain("IIS requests").And.Contain("IIS time-taken");
+        var range = new TimeRange(minute.AddMinutes(-30), minute.AddMinutes(30));
+        var queries = _app.Services.GetRequiredService<DashboardQueries>();
+        var requests = (await queries.GetRequestsAsync(agent.Id, range, _ct))!;
+        requests.Advice.Should().ContainSingle().Which.Advice.Script.Should().Contain("appcmd.exe set site");
+        requests.TopUrls.Should().Contain(u => u.Url == "/Orders/GetInvoicePdf/{id}");
+        requests.ServerErrors.Should().ContainSingle().Which.Client.Should().Be("203.0.113.10");
+        (await queries.GetTimelineAsync(agent.Id, range, _ct))!.Lanes.Select(l => l.Title).Should().Contain(["IIS requests (all sites)", "IIS time-taken"]);
     }
 
     [Fact]
-    public async Task WithoutIis_TheTimelineHasNoIisLanes()
+    public async Task WithoutIisOrSql_TheOverviewHasNoIisOrSqlCharts()
     {
         var agent = NewAgent();
         agent.Enabled = false;
         var client = await StartAsync(agent);
-        var timeline = await client.GetStringAsync(new Uri($"/timeline?agent={agent.Id}", UriKind.Relative), _ct);
-        timeline.Should().NotContain("IIS requests");
-        (await client.GetStringAsync(new Uri($"/requests?agent={agent.Id}", UriKind.Relative), _ct)).Should().Contain("No IIS data");
+        var store = _app!.Services.GetRequiredService<DuckDbStore>();
+        var now = DateTime.UtcNow;
+        await store.IngestPageAsync(agent.Id, Page(Metrics(1, Point(MetricNames.CpuTotalPct, null, now.AddMinutes(-5), 42))), now, _ct);
+
+        var overview = await client.GetStringAsync(new Uri("/", UriKind.Relative), _ct);
+        overview.Should().Contain("Last 24 hours").And.NotContain("IIS requests").And.NotContain("SQL page life expectancy");
     }
 
     [Fact]
-    public async Task WithSqlData_SqlPageOverviewAndTimelineRender()
+    public async Task WithSqlData_TheOverviewHasSqlChartsAndAdvice_AndTheSqlQueryKeepsItsData()
     {
         var agent = NewAgent();
         agent.Enabled = false;
@@ -245,34 +263,23 @@ public sealed class UiSmokeTests : IAsyncDisposable
         var t0 = new DateTime(now.Year, now.Month, now.Day, now.Hour, now.Minute, 0, DateTimeKind.Utc).AddMinutes(-30);
         await store.IngestPageAsync(agent.Id, Page(Storage.SqlStoreTests.AllKinds(t0)), now, _ct);
 
-        var sql = await client.GetStringAsync(new Uri($"/sql?agent={agent.Id}&tz=utc", UriKind.Relative), _ct);
-        sql.Should().Contain("SQL-CFG-001").And.Contain("ALTER DATABASE [Shop] SET QUERY_STORE = ON;").And.Contain("PAGEIOLATCH_SH")
-            .And.Contain("SELECT * FROM dbo.Orders WHERE CustomerId = ?").And.Contain("head blocker").And.Contain("Nightly Recalc")
-            .And.Contain("Only shared memory is enabled.").And.Contain("Temp_Test1").And.Contain("Shop2").And.Contain("not set")
-            .And.Contain("I/O requests taking longer");
-
         var overview = await client.GetStringAsync(new Uri("/", UriKind.Relative), _ct);
-        overview.Should().Contain("SQL-CFG-001").And.Contain("SQL SQLEXPRESS");
+        overview.Should().Contain("SQL-CFG-001").And.Contain("SQL SQLEXPRESS").And.Contain("SQL page life expectancy")
+            .And.Contain("SQL Server memory (total vs target)").And.NotContain("SQL batch requests");
 
-        var from = TimeRangeQuery.Format(t0.AddMinutes(-30));
-        var to = TimeRangeQuery.Format(t0.AddMinutes(30));
-        var timeline = await client.GetStringAsync(new Uri($"/timeline?agent={agent.Id}&from={from}&to={to}&tz=utc", UriKind.Relative), _ct);
-        timeline.Should().Contain("SQL page life expectancy").And.Contain("SQL batch requests").And.Contain("SQL Server memory");
+        var range = new TimeRange(t0.AddMinutes(-30), t0.AddMinutes(30));
+        var queries = _app.Services.GetRequiredService<DashboardQueries>();
+        var sql = (await queries.GetSqlAsync(agent.Id, null, range, SqlQueryOrder.Cpu, _ct))!;
+        sql.QueryStoreAdvice!.Script.Should().Contain("ALTER DATABASE [Shop] SET QUERY_STORE = ON;");
+        sql.Waits.Should().Contain(w => w.WaitType == "PAGEIOLATCH_SH");
+        sql.TopQueries.Should().Contain(q => q.Text == "SELECT * FROM dbo.Orders WHERE CustomerId = ?");
+        sql.Blocking.Should().NotBeEmpty();
+        sql.JobRuns.Should().Contain(r => r.Run.JobName == "Nightly Recalc");
+        (await queries.GetTimelineAsync(agent.Id, range, _ct))!.Lanes.Select(l => l.Title).Should().Contain("SQL batch requests");
     }
 
     [Fact]
-    public async Task WithoutSql_TheSqlPageExplainsHowToStart()
-    {
-        var agent = NewAgent();
-        agent.Enabled = false;
-        var client = await StartAsync(agent);
-
-        (await client.GetStringAsync(new Uri($"/sql?agent={agent.Id}", UriKind.Relative), _ct)).Should().Contain("No SQL Server data").And.Contain("sql-setup");
-        (await client.GetStringAsync(new Uri($"/timeline?agent={agent.Id}", UriKind.Relative), _ct)).Should().NotContain("SQL page life expectancy");
-    }
-
-    [Fact]
-    public async Task WithLogData_EventsPageOverviewHintsAndTheErrorsLaneRender()
+    public async Task WithLogData_TheOverviewHasHints_AndTheEventsQueryKeepsItsData()
     {
         var agent = NewAgent();
         agent.Enabled = false;
@@ -281,48 +288,36 @@ public sealed class UiSmokeTests : IAsyncDisposable
         var now = DateTime.UtcNow;
         var t0 = new DateTime(now.Year, now.Month, now.Day, now.Hour, now.Minute, 0, DateTimeKind.Utc).AddMinutes(-30);
         await store.IngestPageAsync(agent.Id, Page(Storage.LogsStoreTests.AllKinds(t0)), now, _ct);
-        var from = TimeRangeQuery.Format(t0.AddMinutes(-90));
-        var to = TimeRangeQuery.Format(t0.AddMinutes(30));
-
-        var events = await client.GetStringAsync(new Uri($"/events?agent={agent.Id}&from={from}&to={to}&tz=utc", UriKind.Relative), _ct);
-        events.Should().Contain("Windows event log").And.Contain("message 5000").And.Contain(@"\Backups\Nightly").And.Contain("Exit code 1")
-            .And.Contain("Daily at 04:00").And.Contain("Generic").And.Contain("upload failed").And.Contain("Unhandled exception")
-            .And.Contain("<h3>Jobs</h3>").And.Contain("Shop.7z").And.Contain(AppLogJobs.Succeeded);
-
-        var serviceErrors = await client.GetStringAsync(
-            new Uri($"/events?agent={agent.Id}&from={from}&to={to}&tz=utc&category=service&errors=1", UriKind.Relative), _ct);
-        serviceErrors.Should().Contain("message 101").And.NotContain("message 102").And.NotContain("message 5000");
-        (await client.GetStringAsync(new Uri($"/events?agent={agent.Id}&from={from}&to={to}&tz=utc&source=backup", UriKind.Relative), _ct))
-            .Should().Contain("Showing entries of <b>Backup</b> only").And.Contain("upload failed").And.NotContain("Unhandled exception");
 
         var overview = await client.GetStringAsync(new Uri("/", UriKind.Relative), _ct);
-        overview.Should().Contain("1 unexpected shutdown(s)").And.Contain("error event(s)").And.Contain(@"Task \Backups\Nightly</a> last run failed: Exit code 1");
+        overview.Should().Contain("1 unexpected shutdown(s)").And.Contain("error event(s)").And.Contain(@"Task \Backups\Nightly</span> last run failed: Exit code 1");
 
-        var timeline = await client.GetStringAsync(new Uri($"/timeline?agent={agent.Id}&from={from}&to={to}&tz=utc", UriKind.Relative), _ct);
-        timeline.Should().Contain("Errors (Windows event log, application logs)");
+        var range = new TimeRange(t0.AddMinutes(-90), t0.AddMinutes(30));
+        var queries = _app.Services.GetRequiredService<DashboardQueries>();
+        var events = (await queries.GetEventsAsync(agent.Id, range, null, false, null, _ct))!;
+        events.Events.Should().Contain(e => e.Message!.Contains("message 5000"));
+        events.FailingTasks.Should().Contain(t => t.Path == @"\Backups\Nightly");
+        events.LogEntries.Concat(events.JobEvents).Should().Contain(e => e.Message.Contains("Unhandled exception"));
+        events.JobRuns.Should().NotBeEmpty();
+
+        var serviceErrors = (await queries.GetEventsAsync(agent.Id, range, "service", true, null, _ct))!;
+        serviceErrors.Events.Select(e => e.Message).Should().Contain(m => m!.Contains("message 101"))
+            .And.NotContain(m => m!.Contains("message 102") || m!.Contains("message 5000"));
+        var backup = (await queries.GetEventsAsync(agent.Id, range, null, false, "backup", _ct))!;
+        backup.LogEntries.Concat(backup.JobEvents).Should().Contain(e => e.Message.StartsWith("Upload failed", StringComparison.Ordinal))
+            .And.NotContain(e => e.Message.Contains("Unhandled exception"));
+        (await queries.GetTimelineAsync(agent.Id, range, _ct))!.Lanes.Select(l => l.Title).Should().Contain("Errors (Windows event log, application logs)");
     }
 
     [Fact]
-    public async Task WithoutLogData_TheEventsPageExplainsHowToStart()
-    {
-        var agent = NewAgent();
-        agent.Enabled = false;
-        var client = await StartAsync(agent);
-
-        (await client.GetStringAsync(new Uri($"/events?agent={agent.Id}", UriKind.Relative), _ct)).Should().Contain("No Windows events, scheduled tasks or application logs")
-            .And.Contain("applog-test");
-        (await client.GetStringAsync(new Uri($"/timeline?agent={agent.Id}", UriKind.Relative), _ct)).Should().NotContain("Errors (Windows event log");
-        (await client.GetStringAsync(new Uri("/", UriKind.Relative), _ct)).Should().Contain("Events &amp; logs");
-    }
-
-    [Fact]
-    public async Task LogWizard_RendersEveryStepAndOnlyGenericPresets()
+    public async Task Settings_HostsTheLogSourceEditorWithOnlyGenericPresets()
     {
         var client = await StartAsync(NewAgent());
 
-        var html = await client.GetStringAsync(new Uri("/logs/wizard", UriKind.Relative), _ct);
-        html.Should().Contain("Log source wizard").And.Contain("1. Sample lines").And.Contain("3. Jobs and events (optional)")
-            .And.Contain("applog-add --file source.json").And.Contain("href=\"logs/wizard\"", "the menu links to the wizard");
+        var html = await client.GetStringAsync(new Uri("/settings", UriKind.Relative), _ct);
+        html.Should().Contain("<h1>Settings</h1>").And.Contain("Custom log sources").And.Contain("1. Sample lines")
+            .And.Contain("3. Jobs and events (optional)").And.Contain("5. Save to the Agent").And.Contain("Save source")
+            .And.Contain("Data kept").And.Contain("sql-setup");
         foreach (var preset in AppLogFormat.Presets.Keys)
         {
             html.Should().Contain($"<option value=\"{preset}\"");

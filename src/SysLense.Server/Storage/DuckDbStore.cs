@@ -22,7 +22,7 @@ internal sealed partial class DuckDbStore : IAsyncDisposable, IDisposable
     {
         "agent_state", "metrics", "process_samples", "agent_footprint", "disk_space", "host_snapshots", "raw_batches", "ingest_events",
         "iis_requests", "iis_clients", "iis_samples", "iis_sites",
-        "sql_waits", "sql_requests", "sql_queries", "sql_job_runs", "sql_backups", "sql_errorlog", "sql_snapshots",
+        "sql_waits", "sql_requests", "sql_queries", "sql_job_runs", "sql_backups", "sql_errorlog", "sql_snapshots", "sql_commandlog",
         "win_events", "applog_entries", "applog_minutes", "task_runs", "snapshots",
     };
 
@@ -315,6 +315,67 @@ internal sealed partial class DuckDbStore : IAsyncDisposable, IDisposable
             result = new RetentionResult(metrics, raw, snapshots, unknown, events);
         }, cancellationToken).ConfigureAwait(false);
         return result!;
+    }
+
+    /// <summary>Space used by data in the database file (used blocks × block size). Freed blocks are reused, so this bounds the file's growth.</summary>
+    public async Task<long> GetUsedBytesAsync(CancellationToken cancellationToken)
+    {
+        long used = 0;
+        await WriteAsync(async conn =>
+        {
+            // Recent writes sit in the WAL until a checkpoint moves them into blocks; only then are the blocks counted.
+            await ExecAsync(conn, "CHECKPOINT;", cancellationToken).ConfigureAwait(false);
+            await using var cmd = Command(conn, "SELECT CAST(block_size * used_blocks AS BIGINT) FROM pragma_database_size() WHERE database_name = current_database();");
+            used = await cmd.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is long bytes ? bytes : 0;
+        }, cancellationToken).ConfigureAwait(false);
+        return used;
+    }
+
+    /// <summary>
+    /// Size cap (SPEC §4): while the data uses more than <paramref name="maxBytes"/>, deletes the oldest whole day of every
+    /// kind of data. The most recent <paramref name="keepDays"/> day(s) are never deleted, so a cap that is too small cannot
+    /// empty the store; <see cref="SizeCapResult.StillOver"/> then says so.
+    /// </summary>
+    public async Task<SizeCapResult> EnforceSizeCapAsync(DateTime nowUtc, long maxBytes, int keepDays, CancellationToken cancellationToken)
+    {
+        var used = await GetUsedBytesAsync(cancellationToken).ConfigureAwait(false);
+        var daysRemoved = 0;
+        while (used > maxBytes)
+        {
+            var oldest = await GetOldestDataUtcAsync(cancellationToken).ConfigureAwait(false);
+            var cutoff = oldest?.Date.AddDays(1);
+            if (cutoff is null || cutoff > nowUtc.Date.AddDays(-keepDays + 1))
+            {
+                return new SizeCapResult(daysRemoved, used, StillOver: true);
+            }
+
+            // Everything older than the cut-off: the same deletes as age-based retention, with "now" moved back.
+            await ApplyRetentionAsync(cutoff.Value, 0, 0, 0, 0, cancellationToken).ConfigureAwait(false);
+            daysRemoved++;
+            used = await GetUsedBytesAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        return new SizeCapResult(daysRemoved, used, StillOver: false);
+    }
+
+    /// <summary>The oldest timestamp of the high-volume data (metrics, IIS, SQL requests, logs, events), or null if there is none.</summary>
+    internal async Task<DateTime?> GetOldestDataUtcAsync(CancellationToken cancellationToken)
+    {
+        await using var conn = await OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var cmd = Command(conn, """
+            SELECT MIN(t) FROM (
+                SELECT MIN(minute_utc) AS t FROM metrics
+                UNION ALL SELECT MIN(minute_utc) FROM iis_requests
+                UNION ALL SELECT MIN(minute_utc) FROM iis_clients
+                UNION ALL SELECT MIN(ts_utc) FROM iis_samples
+                UNION ALL SELECT MIN(ts_utc) FROM process_samples
+                UNION ALL SELECT MIN(ts_utc) FROM sql_requests
+                UNION ALL SELECT MIN(from_utc) FROM sql_queries
+                UNION ALL SELECT MIN(ts_utc) FROM win_events
+                UNION ALL SELECT MIN(ts_utc) FROM applog_entries
+                UNION ALL SELECT MIN(created_utc) FROM raw_batches);
+            """);
+        return await cmd.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is DateTime t ? DateTime.SpecifyKind(t, DateTimeKind.Utc) : null;
     }
 
     // ---------------------------------------------------------------- lifecycle

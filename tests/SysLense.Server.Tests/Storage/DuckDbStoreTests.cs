@@ -190,6 +190,43 @@ public sealed class DuckDbStoreTests : IDisposable
         (await _store.CountAsync("raw_batches", AgentId, _ct)).Should().Be(0, "raw batches were created at TestData.Now, over 90 days before");
     }
 
+    /// <summary>Metrics on three consecutive days; ingested on the last one (raw batches carry the ingest time).</summary>
+    private async Task<DateTime> ThreeDaysAsync()
+    {
+        var day = T0.Date;
+        await _store.IngestPageAsync(AgentId, Page(Metrics(1,
+            Point(MetricNames.CpuTotalPct, null, day.AddHours(10), 1),
+            Point(MetricNames.CpuTotalPct, null, day.AddDays(1).AddHours(10), 2),
+            Point(MetricNames.CpuTotalPct, null, day.AddDays(2).AddHours(10), 3))), day.AddDays(2).AddHours(11), _ct);
+        return day.AddDays(2).AddHours(12);
+    }
+
+    [Fact]
+    public async Task SizeCap_UnderTheCap_DeletesNothing()
+    {
+        var now = await ThreeDaysAsync();
+
+        var result = await _store.EnforceSizeCapAsync(now, maxBytes: long.MaxValue, keepDays: 1, _ct);
+
+        result.Should().Be(new SizeCapResult(0, result.UsedBytes, StillOver: false));
+        result.UsedBytes.Should().BePositive();
+        (await _store.CountAsync("metrics", AgentId, _ct)).Should().Be(3);
+    }
+
+    [Fact]
+    public async Task SizeCap_DeletesTheOldestDaysFirst_ButNeverTheMostRecentDay()
+    {
+        var now = await ThreeDaysAsync();
+
+        // A cap no store can meet: the oldest days go one at a time, the last day is kept and the result says so.
+        var result = await _store.EnforceSizeCapAsync(now, maxBytes: 0, keepDays: 1, _ct);
+
+        result.DaysRemoved.Should().Be(2);
+        result.StillOver.Should().BeTrue();
+        (await _store.GetSeriesAsync(AgentId, MetricNames.CpuTotalPct, string.Empty, new TimeRange(T0.Date, now), TimeSpan.FromMinutes(1), _ct))
+            .Should().ContainSingle().Which.Avg.Should().Be(3);
+    }
+
     [Fact]
     public async Task MetricExtent_CoversStoredMinutes()
     {

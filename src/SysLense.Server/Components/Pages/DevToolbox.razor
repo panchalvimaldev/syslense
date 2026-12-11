@@ -1,0 +1,182 @@
+@page "/dev/toolbox"
+@using System.Diagnostics
+@using SysLense.Core.Toolbox
+@using SysLense.Server.Toolbox
+@inject ToolboxRunner Runner
+@inject NavigationManager Nav
+
+@* Developer page (SPEC §10, Phase T): runs one read-only check and shows its raw output. Deliberately not in the menu. *@
+
+<PageTitle>Toolbox (developer) · SysLense</PageTitle>
+
+<div class="page-head">
+    <h1>Toolbox</h1>
+    <span class="muted">Developer page: runs one read-only check on the collected data and shows its output.</span>
+</div>
+
+<section class="panel">
+    <div class="wiz-grid">
+        <label>
+            Check
+            <select @bind="_check">
+                <option value="">Choose a check…</option>
+                @foreach (var c in Runner.Checks)
+                {
+                    <option value="@c.Name">@c.Name</option>
+                }
+            </select>
+        </label>
+        @if (Selected is { } selected)
+        {
+            @foreach (var p in selected.Parameters)
+            {
+                @switch (p.Kind)
+                {
+                    case CheckParameterKind.TimeRange:
+                        <label>From (UTC, yyyy-MM-dd HH:mm) <input class="mono" @bind="_from" placeholder="24 hours ago" /></label>
+                        <label>To (UTC) <input class="mono" @bind="_to" placeholder="now" /></label>
+                        break;
+                    case CheckParameterKind.Top:
+                        <label>Top <input type="number" min="1" max="@CheckLimits.MaxTop" @bind="_top" placeholder="@CheckLimits.DefaultTop" /></label>
+                        break;
+                    case CheckParameterKind.Metric:
+                        <label>@p.Name@(p.Required ? " *" : "") <select @bind="_metric">@Options(p)</select></label>
+                        break;
+                    case CheckParameterKind.OrderBy:
+                        <label>@p.Name <select @bind="_by">@Options(p)</select></label>
+                        break;
+                    case CheckParameterKind.Site:
+                        <label>Site <input @bind="_site" placeholder="all sites" /></label>
+                        break;
+                    case CheckParameterKind.Database:
+                        <label>Database <input @bind="_database" placeholder="all databases" /></label>
+                        break;
+                    case CheckParameterKind.Table:
+                        <label>Table <input @bind="_table" placeholder="all tables" /></label>
+                        break;
+                    case CheckParameterKind.Source:
+                        <label>Source <input @bind="_source" placeholder="list sources" /></label>
+                        break;
+                }
+            }
+        }
+    </div>
+    @if (Selected is { } s)
+    {
+        <p class="muted small">@s.Description</p>
+    }
+    <div class="toolbar"><button class="active" @onclick="Run" disabled="@(Selected is null)">Run</button></div>
+</section>
+
+@if (_error is not null)
+{
+    <div class="notice error">@_error</div>
+}
+
+@if (_result is { } r)
+{
+    <section class="panel" id="result">
+        <h2>@r.Check · @(r.Available ? "available" : "not available")</h2>
+        @if (!r.Available)
+        {
+            <div class="notice">@r.Reason</div>
+        }
+        else
+        {
+            <p>@r.Summary</p>
+        }
+        @if (r.Notes.Count > 0)
+        {
+            <ul class="small">
+                @foreach (var n in r.Notes)
+                {
+                    <li>@n</li>
+                }
+            </ul>
+        }
+        <p class="muted small">Ran in @_elapsedMs ms.</p>
+        <pre class="wiz-json mono small">@_json</pre>
+    </section>
+}
+
+@code {
+    [SupplyParameterFromQuery(Name = "check")] public string? Check { get; set; }
+    [SupplyParameterFromQuery(Name = "from")] public string? From { get; set; }
+    [SupplyParameterFromQuery(Name = "to")] public string? To { get; set; }
+    [SupplyParameterFromQuery(Name = "metric")] public string? Metric { get; set; }
+    [SupplyParameterFromQuery(Name = "top")] public int? Top { get; set; }
+    [SupplyParameterFromQuery(Name = "site")] public string? Site { get; set; }
+    [SupplyParameterFromQuery(Name = "database")] public string? Database { get; set; }
+    [SupplyParameterFromQuery(Name = "table")] public string? Table { get; set; }
+    [SupplyParameterFromQuery(Name = "by")] public string? By { get; set; }
+    [SupplyParameterFromQuery(Name = "source")] public string? Source { get; set; }
+    [SupplyParameterFromQuery(Name = "run")] public bool Execute { get; set; }
+
+    private string? _check, _from, _to, _metric, _site, _database, _table, _by, _source, _error, _json;
+    private int? _top;
+    private CheckResult? _result;
+    private long _elapsedMs;
+
+    private ICheck? Selected => Runner.Find(_check);
+
+    protected override async Task OnParametersSetAsync()
+    {
+        (_check, _from, _to, _metric, _top, _site, _database, _table, _by, _source) = (Check, From, To, Metric, Top, Site, Database, Table, By, Source);
+        _result = null;
+        _error = null;
+        if (!Execute || Selected is null)
+        {
+            return;
+        }
+
+        if (!TryTime(_from, out var from) || !TryTime(_to, out var to))
+        {
+            _error = "Times must look like 2026-01-31 14:00 (UTC).";
+            return;
+        }
+
+        var request = new CheckRequest(from, to, Empty(_metric), _top, Empty(_site), Empty(_database), Empty(_table), Empty(_by), Empty(_source));
+        var watch = Stopwatch.StartNew();
+        _result = await Runner.RunAsync(_check!, request, CancellationToken.None);
+        _elapsedMs = watch.ElapsedMilliseconds;
+        _json = ToolboxJson.Serialize(_result);
+    }
+
+    private void Run() => Nav.NavigateTo(Nav.GetUriWithQueryParameters("/dev/toolbox", new Dictionary<string, object?>
+    {
+        ["check"] = _check, ["from"] = Empty(_from), ["to"] = Empty(_to), ["metric"] = Empty(_metric), ["top"] = _top, ["site"] = Empty(_site),
+        ["database"] = Empty(_database), ["table"] = Empty(_table), ["by"] = Empty(_by), ["source"] = Empty(_source), ["run"] = true,
+    }));
+
+    private static RenderFragment Options(CheckParameter p) => __builder =>
+    {
+        if (!p.Required)
+        {
+            <option value="">(default)</option>
+        }
+
+        foreach (var choice in p.Choices ?? [])
+        {
+            <option value="@choice">@choice</option>
+        }
+    };
+
+    private static string? Empty(string? s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();
+
+    private static bool TryTime(string? text, out DateTime? utc)
+    {
+        utc = null;
+        if (Empty(text) is not { } t)
+        {
+            return true;
+        }
+
+        if (DateTime.TryParse(t, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var parsed))
+        {
+            utc = parsed;
+            return true;
+        }
+
+        return false;
+    }
+}

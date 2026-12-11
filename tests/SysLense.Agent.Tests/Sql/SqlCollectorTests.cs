@@ -117,6 +117,16 @@ internal sealed class FakeSqlReader : ISqlReader
         return Task.FromResult<IReadOnlyList<SqlFragmentation>>([]);
     }
 
+    /// <summary>What ReadCommandLogAsync returns per database (default: no table).</summary>
+    public Dictionary<string, CommandLogRead> CommandLogs { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    public Task<CommandLogRead> ReadCommandLogAsync(SqlInstanceTarget target, ServerClock clock, string database, long sinceId, DateTime minServerLocal,
+        int maxRows, CancellationToken cancellationToken)
+    {
+        Calls.Add($"commandlog:{database}:{sinceId}");
+        return Task.FromResult(CommandLogs.GetValueOrDefault(database) ?? new CommandLogRead(CommandLogAccess.Missing, []));
+    }
+
     /// <summary>A real SqlException: connecting to a named pipe that does not exist fails locally and quickly.</summary>
     internal static SqlException MakeSqlException()
     {
@@ -242,6 +252,35 @@ public class SqlCollectorTests
         store.Batches.Should().HaveCount(4);
         reader.HistoryRequests[1].Since.Should().Be(10);
         reader.Calls.Count(x => x == "config").Should().Be(1);
+    }
+
+    [Fact]
+    public async Task Inventory_ReadsCommandLog_PerDatabase_FromItsCursor_AndReportsMissingPermission()
+    {
+        var (registry, reader, store, options) = Setup();
+        var c = new SqlInventoryCollector(registry, reader, store, options);
+        reader.CommandLogs["master"] = new CommandLogRead(CommandLogAccess.Readable,
+        [
+            new SqlMaintenanceCommand(7, "Shop", "dbo", "Orders", "IX_Orders_Customer", "ALTER_INDEX", "REBUILD", T0.AddMinutes(-30), T0.AddMinutes(-28), 0, null, 1200, 42.5),
+            new SqlMaintenanceCommand(8, "Shop", "dbo", "Orders", null, "UPDATE_STATISTICS", null, T0.AddMinutes(-27), T0.AddMinutes(-26), null, null, null, null),
+        ]);
+        reader.CommandLogs["msdb"] = new CommandLogRead(CommandLogAccess.NoPermission, []);
+        var context = new CollectorContext(T0);
+
+        await c.CollectAsync(context, CancellationToken.None);
+
+        var payload = Payload<SqlCommandLogPayload>(store, BatchKinds.SqlCommandLog);
+        payload.Should().Match<SqlCommandLogPayload>(p => p.Instance == "SQL1" && p.Database == "master" && p.Commands.Count == 2);
+        store.State[SqlInventoryCollector.CommandLogCursorKey("SQL1", "master")].Should().Be("8");
+        store.State.Should().NotContainKey(SqlInventoryCollector.CommandLogCursorKey("SQL1", "msdb"));
+        context.DegradedMessage.Should().Contain("CommandLog").And.Contain("[msdb]");
+        reader.Calls.Should().Contain(["commandlog:master:0", "commandlog:msdb:0"]);
+
+        // Read again on the backups cadence, from the saved cursor; the missing permission is reported once.
+        var later = new CollectorContext(T0.AddMinutes(options.Value.Collectors.Sql.BackupsMinutes));
+        await c.CollectAsync(later, CancellationToken.None);
+        reader.Calls.Should().Contain("commandlog:master:8");
+        later.DegradedMessage.Should().BeNull();
     }
 
     [Theory]

@@ -158,6 +158,21 @@ public sealed class SqlStoreTests : IDisposable
     }
 
     [Fact]
+    public async Task CommandLog_IsIngested_AndFollowsTheMetricsRetention()
+    {
+        await _store.IngestPageAsync(AgentId, Page(Item(1, BatchKinds.SqlCommandLog, new SqlCommandLogPayload("SQL1", "master",
+            [new(1, "Shop", "dbo", "Orders", "IX_A", "ALTER_INDEX", "REBUILD", T0, T0.AddMinutes(3), 0, null, 100, 31.5)]),
+            ContractsJsonContext.Default.SqlCommandLogPayload)), T0, _ct);
+        (await _store.CountAsync("sql_commandlog", AgentId, _ct)).Should().Be(1);
+
+        await _store.ApplyRetentionAsync(T0.AddDays(40), metricsDays: 396, rawSamplesDays: 30, unknownDays: 90, queryStatsDays: 90, _ct);
+        (await _store.CountAsync("sql_commandlog", AgentId, _ct)).Should().Be(1, "maintenance history is kept like job history");
+
+        await _store.ApplyRetentionAsync(T0.AddDays(400), metricsDays: 396, rawSamplesDays: 30, unknownDays: 90, queryStatsDays: 90, _ct);
+        (await _store.CountAsync("sql_commandlog", AgentId, _ct)).Should().Be(0);
+    }
+
+    [Fact]
     public void IndexSummary_CountsUnusedNonclusteredIndexes()
     {
         var s = DashboardQueries.Summarize(new SqlIndexesPayload("SQL1", "Shop", T0, T0,
