@@ -25,7 +25,7 @@ public sealed class LocalAgentTests : IDisposable
         var status = LocalAgent.Resolve(Options());
 
         status.CanPull.Should().BeFalse();
-        status.Problem.Should().Contain("not installed").And.Contain("syslense-agent install");
+        status.Problem.Should().Contain("not installed").And.Contain("SysLense-Setup.exe");
         status.Agent.Id.Should().Be(LocalAgent.Id);
         status.Agent.Name.Should().Be(Environment.MachineName);
     }

@@ -8,14 +8,17 @@ versions follow SemVer once releases start.
 ### Phase R — Installer and release (2026-12-12, in progress)
 
 #### Added
-- **Release zip** with both programs, self-contained: no .NET installation is needed (`packaging/package.ps1`).
-- **`syslense install`, `status` and `uninstall`.** Install also updates, and keeps data, settings and port. Uninstall
-  removes the services, program, certificate, event sources and data (`--keep-data` keeps the data).
+- **`SysLense-Setup.exe`:** a normal Windows installer with a wizard, a Start menu shortcut and an entry in the list of
+  installed apps. No .NET installation is needed. Running a newer one updates and keeps data, settings and ports. If a
+  default port is taken, it uses the next free one.
+- **Uninstall** from Windows removes the services, program, certificate and event sources, and asks whether to delete the
+  data.
 - **The App is now a Windows service** set up by the installer.
-- **Install test** on a throwaway machine in CI: install, update, uninstall, nothing left (SPEC §11.3).
-- **Release workflow:** a version tag builds, tests and signs the zip (build attestation) and drafts a GitHub release.
+- **Settings > SQL Server** shows the script for the read-only login, with a Copy button.
+- **Setup test** on a throwaway machine in CI: install, update, uninstall, nothing left (SPEC §11.3).
+- **Release workflow:** a version tag builds, tests and signs the installer (build attestation) and drafts a GitHub release.
 - `LICENSE` (Apache-2.0), `SECURITY.md`, `CONTRIBUTING.md`, a new README with screenshots,
-  `docs/REAL-WORLD-TEST.md` and `packaging/measure.ps1` for the 7-day test.
+  and `docs/REAL-WORLD-TEST.md` for the 7-day test.
 
 #### Fixed
 - **`syslense-agent install` kept resetting a changed port** to 7444 when run again. It now keeps the port.
@@ -23,7 +26,7 @@ versions follow SemVer once releases start.
 - **CI** had failed since Phase 2: a test relied on the Query Store default of SQL Server 2017 and earlier.
 
 #### Removed
-- The Agent's single-file publish profile, replaced by the release zip.
+- The Agent's single-file publish profile, replaced by the installer.
 
 ### Phase H — Health check (2026-12-12)
 

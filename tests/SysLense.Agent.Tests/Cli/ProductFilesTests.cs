@@ -4,68 +4,12 @@ using SysLense.Agent.Tests.Support;
 
 namespace SysLense.Agent.Tests.Cli;
 
-/// <summary>The installer's file work, on temporary folders. The whole install is tested by packaging/test-install.ps1 in CI.</summary>
+/// <summary>The uninstaller's file work, on temporary folders. The whole Setup is tested by packaging/test-setup.ps1 in CI.</summary>
 public sealed class ProductFilesTests : IDisposable
 {
     private readonly TempDirectory _dir = new();
 
     public void Dispose() => _dir.Dispose();
-
-    [Fact]
-    public void FindPackage_NeedsBothProgramsAndTheLauncher()
-    {
-        var zip = Package("1");
-
-        ProductFiles.FindPackage(Path.Combine(zip, "Agent") + Path.DirectorySeparatorChar).Should().Be(zip);
-
-        File.Delete(Path.Combine(zip, "App", "syslense-server.exe"));
-        ProductFiles.FindPackage(Path.Combine(zip, "Agent")).Should().BeNull();
-    }
-
-    [Fact]
-    public void Deploy_ReplacesTheOldVersion_IncludingFilesTheNewOneNoLongerHas()
-    {
-        var target = _dir.File("installed");
-        ProductFiles.Deploy(Package("1", "old.dll"), target);
-
-        ProductFiles.Deploy(Package("2", "new.dll"), target);
-
-        File.ReadAllText(Path.Combine(target, "App", "syslense-server.exe")).Should().Be("2");
-        File.Exists(Path.Combine(target, "App", "wwwroot", "new.dll")).Should().BeTrue();
-        File.Exists(Path.Combine(target, "App", "wwwroot", "old.dll")).Should().BeFalse();
-        Directory.EnumerateDirectories(target).Select(Path.GetFileName).Should().BeEquivalentTo("Agent", "App");
-    }
-
-    [Fact]
-    public void Deploy_ThatFailsWhileCopying_LeavesTheInstalledVersion()
-    {
-        var target = _dir.File("installed");
-        ProductFiles.Deploy(Package("1"), target);
-        var broken = Package("2");
-        Directory.Delete(Path.Combine(broken, "App"), recursive: true);
-
-        var act = () => ProductFiles.Deploy(broken, target);
-
-        act.Should().Throw<DirectoryNotFoundException>();
-        File.ReadAllText(Path.Combine(target, "Agent", "syslense-agent.exe")).Should().Be("1");
-        File.ReadAllText(Path.Combine(target, "App", "syslense-server.exe")).Should().Be("1");
-    }
-
-    [Fact]
-    public void RemoveProgram_KeepsFilesThatAreNotOurs()
-    {
-        var target = _dir.File("installed");
-        ProductFiles.Deploy(Package("1"), target);
-        File.WriteAllText(Path.Combine(target, "my-notes.txt"), "mine");
-
-        ProductFiles.RemoveProgram(target);
-
-        Directory.EnumerateFileSystemEntries(target).Select(Path.GetFileName).Should().Equal("my-notes.txt");
-
-        File.Delete(Path.Combine(target, "my-notes.txt"));
-        ProductFiles.RemoveProgram(target);
-        Directory.Exists(target).Should().BeFalse();
-    }
 
     [Fact]
     public void RemoveData_DeletesTheMachineFolder_ButOnlyOurFilesElsewhere()
@@ -117,6 +61,21 @@ public sealed class ProductFilesTests : IDisposable
     }
 
     [Fact]
+    public void AppPort_TakesTheNextFreePort_AndKeepsTheConfiguredOne()
+    {
+        var file = _dir.File("server.json");
+
+        ProductSetup.AppPort(file, new HashSet<int> { 80 }).Should().Be(7443);
+        File.Exists(file).Should().BeFalse("the default needs no setting");
+
+        File.WriteAllText(file, """{ "SysLense": { "Retention": { "Days": 30 } } }""");
+        ProductSetup.AppPort(file, new HashSet<int> { 7443, 7444 }).Should().Be(7445);
+        File.ReadAllText(file).Should().Contain("7445").And.Contain("30");
+
+        ProductSetup.AppPort(file, new HashSet<int> { 7445 }).Should().Be(7445, "an update keeps the port");
+    }
+
+    [Fact]
     public void Uninstall_WithoutAYes_ChangesNothing()
     {
         CommandLine.TryParse(["uninstall-all"], out var cmd, out _).Should().BeTrue();
@@ -125,19 +84,6 @@ public sealed class ProductFilesTests : IDisposable
         ProductSetup.Uninstall(cmd!, new StringReader("no"), output).Should().Be(1);
 
         output.ToString().Should().Contain("Nothing was changed.");
-    }
-
-    private string Package(string version, string extra = "a.dll")
-    {
-        var root = _dir.File("zip-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(Path.Combine(root, "Agent"));
-        Directory.CreateDirectory(Path.Combine(root, "App", "wwwroot"));
-        File.WriteAllText(Path.Combine(root, "Agent", "syslense-agent.exe"), version);
-        File.WriteAllText(Path.Combine(root, "App", "syslense-server.exe"), version);
-        File.WriteAllText(Path.Combine(root, "App", "wwwroot", extra), version);
-        File.WriteAllText(Path.Combine(root, "syslense.cmd"), version);
-        File.WriteAllText(Path.Combine(root, "LICENSE"), version);
-        return root;
     }
 
     private string Folder(string name, params string[] files)

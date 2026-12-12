@@ -1,50 +1,51 @@
 using System.Diagnostics;
+using System.Globalization;
+using System.Net.NetworkInformation;
 using SysLense.Agent.Configuration;
-using SysLense.Agent.Sql;
 
 namespace SysLense.Agent.Cli;
 
 /// <summary>
-/// Installs, updates and removes all of SysLense (SPEC §9): program files, both services, certificate and data.
-/// Run through <c>syslense.cmd</c> from the release zip or the program folder. It opens no port and adds no firewall
-/// rule or scheduled task: both services listen on 127.0.0.1 only.
+/// What SysLense-Setup.exe runs around copying and deleting the program files (SPEC §9): services, certificate,
+/// configuration and data. It opens no port to other machines and adds no firewall rule or scheduled task: both
+/// services listen on 127.0.0.1 only.
 /// </summary>
 internal static class ProductSetup
 {
-    /// <summary>
-    /// Exit code of uninstall when everything is removed except the program folder it runs from; the launcher
-    /// (<c>syslense.cmd</c>) then deletes that folder.
-    /// </summary>
-    public const int RemoveProgramFolder = 10;
-
     /// <summary>Event sources that Windows service logging registers: the two application names.</summary>
     private static readonly string[] s_eventSources = ["syslense-agent", "syslense-server"];
 
+    /// <summary>The App's folder, next to the Agent's.</summary>
+    private static string AppFolder => Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", ProductFiles.AppFolder));
+
     public static int Install(ParsedCommand cmd, TextWriter output)
     {
-        if (ProductFiles.FindPackage(AppContext.BaseDirectory) is not { } package)
+        var app = Path.Combine(AppFolder, ProductFiles.AppExe);
+        if (!File.Exists(app))
         {
-            output.WriteLine("The SysLense App was not found next to the Agent. Extract the whole release zip and run 'syslense install' from it.");
+            output.WriteLine($"The SysLense App was not found ({app}). Install SysLense with SysLense-Setup.exe.");
             return 1;
         }
 
-        if (!AgentCli.TryGetPort(cmd, AgentConfigFile.Load(AgentPaths.MachineConfigFile), output, out var port))
+        var agentConfig = AgentConfigFile.Load(AgentPaths.MachineConfigFile);
+        if (!AgentCli.TryGetPort(cmd, agentConfig, output, out var port))
         {
             return 2;
         }
 
-        var target = ProductFiles.InstallDirectory;
-        if (!ProductFiles.IsInside(package, target))
+        // First install: if another program has a default port, take the next free one. An update keeps the ports.
+        var used = IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners().Select(e => e.Port).ToHashSet();
+        if (cmd.Get("port") is null && AgentConfigFile.GetPort(agentConfig, "Api") is null)
         {
-            WindowsServices.Stop(ServiceDefinition.App);
-            WindowsServices.Stop(ServiceDefinition.Agent);
-            ProductFiles.Deploy(package, target);
+            port = FreePort(port, used);
         }
 
-        output.WriteLine($"Program files:   {target}");
-        AgentCli.InstallAgent(Path.Combine(target, ProductFiles.AgentFolder, ProductFiles.AgentExe), port, cmd.Has("new-api-key"), output);
+        used.Add(port);
+        var appPort = AppPort(Path.Combine(AgentPaths.MachineDirectory, "Server", "server.json"), used);
 
-        WindowsServices.InstallAndStart(ServiceDefinition.App, Path.Combine(target, ProductFiles.AppFolder, ProductFiles.AppExe), ownSid: false);
+        AgentCli.InstallAgent(Environment.ProcessPath ?? throw new InvalidOperationException("Cannot determine the executable path."),
+            port, cmd.Has("new-api-key"), output);
+        WindowsServices.InstallAndStart(ServiceDefinition.App, app, ownSid: false);
         var failed = new[] { ServiceDefinition.Agent, ServiceDefinition.App }
             .Where(s => !WindowsServices.StaysRunning(s, TimeSpan.FromSeconds(5))).ToList();
         if (failed.Count > 0)
@@ -53,19 +54,43 @@ internal static class ProductSetup
             return 1;
         }
 
+        File.WriteAllText(Path.Combine(Path.GetDirectoryName(AppFolder)!, ProductFiles.Shortcut),
+            string.Create(CultureInfo.InvariantCulture, $"[InternetShortcut]\r\nURL=https://127.0.0.1:{appPort}/\r\n"));
+        output.WriteLine($"Web page:        https://127.0.0.1:{appPort}/");
         output.WriteLine($"App:             service {ServiceDefinition.App.Name} started (LocalSystem, delayed auto-start)");
-        if (new RegistrySqlDiscovery().Discover().Count > 0)
+        return 0;
+    }
+
+    /// <summary>The first port from <paramref name="preferred"/> on that is not in <paramref name="used"/>.</summary>
+    internal static int FreePort(int preferred, IReadOnlySet<int> used) =>
+        Enumerable.Range(preferred, 100).FirstOrDefault(p => !used.Contains(p), preferred);
+
+    /// <summary>The web page's port: the configured one, else the first free one, saved in server.json if it is not the default.</summary>
+    internal static int AppPort(string settingsFile, IReadOnlySet<int> used)
+    {
+        const int Default = 7443;
+        var settings = AgentConfigFile.Load(settingsFile);
+        if (AgentConfigFile.GetPort(settings, "Ui") is { } configured)
         {
-            output.WriteLine();
-            output.WriteLine("SQL Server was found. To let SysLense read it, review this script and run it yourself as a sysadmin");
-            output.WriteLine("(to print it again: Agent\\syslense-agent.exe sql-setup):");
-            output.WriteLine();
-            output.WriteLine(SqlSetupScript.Generate(SqlSetupScript.ServiceLogin, sqlLogin: false));
+            return configured;
         }
 
-        output.WriteLine();
-        output.WriteLine("SysLense is installed. Open https://127.0.0.1:7443/ on this server (unless you changed the port) and");
-        output.WriteLine("sign in as a local administrator. The browser warns about the self-signed certificate.");
+        var port = FreePort(Default, used);
+        if (port != Default)
+        {
+            AgentConfigFile.Set(settings, "Ui", "Port", port);
+            AgentConfigFile.Save(settingsFile, settings);
+        }
+
+        return port;
+    }
+
+    /// <summary>Stops both services, so that Setup can replace their files.</summary>
+    public static int Stop(TextWriter output)
+    {
+        WindowsServices.Stop(ServiceDefinition.App);
+        WindowsServices.Stop(ServiceDefinition.Agent);
+        output.WriteLine("The SysLense services are stopped.");
         return 0;
     }
 
@@ -84,12 +109,10 @@ internal static class ProductSetup
         }
 
         // Read before anything is deleted.
-        var target = ProductFiles.InstallDirectory;
-        var agentData = ProductFiles.ConfiguredDataDirectory(AgentPaths.MachineConfigFile, Path.Combine(target, ProductFiles.AgentFolder));
-        var appFolder = Path.Combine(target, ProductFiles.AppFolder);
+        var agentData = ProductFiles.ConfiguredDataDirectory(AgentPaths.MachineConfigFile, AppContext.BaseDirectory);
         var appData = Environment.GetEnvironmentVariable("SysLense__DataDirectory", EnvironmentVariableTarget.Machine) is { Length: > 0 } fromEnvironment
-            ? Path.GetFullPath(Environment.ExpandEnvironmentVariables(fromEnvironment), appFolder)
-            : ProductFiles.ConfiguredDataDirectory(Path.Combine(appFolder, "appsettings.json"), appFolder);
+            ? Path.GetFullPath(Environment.ExpandEnvironmentVariables(fromEnvironment), AppFolder)
+            : ProductFiles.ConfiguredDataDirectory(Path.Combine(AppFolder, "appsettings.json"), AppFolder);
 
         foreach (var service in new[] { ServiceDefinition.App, ServiceDefinition.Agent })
         {
@@ -117,14 +140,6 @@ internal static class ProductSetup
             }
         }
 
-        output.WriteLine($"If you created the SQL Server login, remove it yourself: DROP LOGIN [{SqlSetupScript.ServiceLogin}];");
-        if (ProductFiles.IsInside(AppContext.BaseDirectory, target))
-        {
-            return RemoveProgramFolder;
-        }
-
-        ProductFiles.RemoveProgram(target);
-        output.WriteLine("SysLense is removed.");
         return 0;
     }
 }

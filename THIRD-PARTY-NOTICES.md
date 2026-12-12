@@ -26,6 +26,10 @@ SysLense uses only components under MIT, Apache-2.0 or BSD licences. Versions ar
 | ASP.NET Core shared framework | .NET 10 | MIT | Agent, Server | https://github.com/dotnet/aspnetcore |
 | .NET runtime | .NET 10 | MIT | all | https://github.com/dotnet/runtime |
 
+**The installer** (`SysLense-Setup.exe`) is built with Inno Setup 6.7.3, © Jordan Russell and Martijn Laan, under the permissive
+Inno Setup License (https://jrsoftware.org/files/is/license.txt, see D-108). Its setup and uninstall programs are part of
+the installer; SysLense itself contains none of its code.
+
 **Not shipped:** `Microsoft.Data.SqlClient.SNI.runtime`, SqlClient's native Windows networking DLL, is under a
 proprietary Microsoft licence. It is referenced only to exclude its assets (`ExcludeAssets="all"`), and the Agent
 runs SqlClient with managed networking: TCP and named pipes (D-052).

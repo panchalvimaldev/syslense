@@ -35,14 +35,14 @@ jobs:
         run: ./packaging/package.ps1 -Version $env:GITHUB_REF_NAME.Substring(1)
 
       - name: Install, update and uninstall
-        run: ./packaging/test-install.ps1 -Zip (Get-Item artifacts/*.zip).FullName
+        run: ./packaging/test-setup.ps1 -Setup (Get-Item artifacts/SysLense-Setup-*.exe).FullName
 
       - name: Sign (build attestation)
         uses: actions/attest-build-provenance@v2
         with:
-          subject-path: artifacts/*.zip
+          subject-path: artifacts/SysLense-Setup-*.exe
 
       - name: Draft the release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create $env:GITHUB_REF_NAME (Get-Item artifacts/*.zip, artifacts/*.sha256).FullName --draft --verify-tag --title "SysLense $env:GITHUB_REF_NAME" --notes "See CHANGELOG.md."
+        run: gh release create $env:GITHUB_REF_NAME (Get-Item artifacts/SysLense-Setup-*).FullName --draft --verify-tag --title "SysLense $env:GITHUB_REF_NAME" --notes "See CHANGELOG.md."

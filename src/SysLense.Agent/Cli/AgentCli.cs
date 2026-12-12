@@ -7,6 +7,7 @@ using SysLense.Agent.Configuration;
 using SysLense.Agent.Sql;
 using SysLense.Agent.Storage;
 using SysLense.Agent.Windows;
+using SysLense.Core.Sql;
 
 namespace SysLense.Agent.Cli;
 
@@ -30,6 +31,7 @@ internal static class AgentCli
                 "run" => await AgentHost.RunAsync(cmd.PassThrough).ConfigureAwait(false),
                 "install" => Install(cmd, Console.Out),
                 "uninstall" => Uninstall(cmd, Console.Out),
+                "stop-all" => RequireElevation(Console.Out) ? ProductSetup.Stop(Console.Out) : 5,
                 "install-all" => RequireElevation(Console.Out) ? ProductSetup.Install(cmd, Console.Out) : 5,
                 "uninstall-all" => RequireElevation(Console.Out) ? ProductSetup.Uninstall(cmd, Console.In, Console.Out) : 5,
                 "status" => Status(Console.Out),
@@ -98,9 +100,7 @@ internal static class AgentCli
     /// <summary>The API port: <c>--port</c>, else the configured one (so an update keeps it), else the default.</summary>
     internal static bool TryGetPort(ParsedCommand cmd, JsonObject config, TextWriter output, out int port)
     {
-        port = config[AgentOptions.SectionName]?["Api"]?["Port"] is JsonValue v && v.TryGetValue<int>(out var configured)
-            ? configured
-            : Contracts.LocalAgentLink.DefaultPort;
+        port = AgentConfigFile.GetPort(config, "Api") ?? Contracts.LocalAgentLink.DefaultPort;
         if (cmd.Get("port") is { } text && !int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out port) || port is < 1 or > 65535)
         {
             output.WriteLine("--port must be between 1 and 65535.");
@@ -148,7 +148,7 @@ internal static class AgentCli
         WindowsServices.InstallAndStart(ServiceDefinition.Agent, exe, ownSid: true);
         output.WriteLine($"  Service:       {AgentInfo.ServiceName} started (LocalSystem, delayed auto-start)");
         output.WriteLine($"  API:           https://127.0.0.1:{port}{Contracts.ContractVersion.ApiPrefix} (this server only)");
-        output.WriteLine($"  SQL Server:    the agent connects as {SqlSetupScript.ServiceLogin}; create that login with 'syslense-agent sql-setup'");
+        output.WriteLine($"  SQL Server:    the agent connects as {SqlSetupScript.ServiceLogin}; the Settings page shows the script that creates that login");
     }
 
     /// <summary>Stores a new API key: its hash for the Agent, and a DPAPI-protected copy for the App (SPEC §2).</summary>

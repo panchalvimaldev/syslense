@@ -39,14 +39,14 @@ Get-NetTCPConnection -OwningProcess (Get-Process syslense-agent, syslense-server
 Releases are built by GitHub Actions from the tagged source and carry a signed build attestation:
 
 ```powershell
-gh attestation verify syslense-<version>-win-x64.zip --repo panchalvimaldev/syslense
+gh attestation verify SysLense-Setup-<version>.exe --repo panchalvimaldev/syslense
 ```
 
 Without the GitHub CLI, compare the SHA-256 with the `.sha256` file of the release:
 
 ```powershell
-Get-FileHash syslense-<version>-win-x64.zip
+Get-FileHash SysLense-Setup-<version>.exe
 ```
 
-The executables are not signed with a Windows code-signing certificate, so Windows may warn about an unknown
+Setup and the programs are not signed with a Windows code-signing certificate, so Windows may warn about an unknown
 publisher.

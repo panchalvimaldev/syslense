@@ -3,4 +3,3 @@
 *.sh text eol=lf
 # Fixtures stay byte-exact
 tests/fixtures/** -text
-*.cmd text eol=crlf

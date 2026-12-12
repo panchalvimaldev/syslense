@@ -6,7 +6,7 @@ web page. It connects only to that Agent, on 127.0.0.1. The project and executab
 
 ## Run
 
-`syslense install` (see the [README](../README.md)) installs the App as the Windows service `SysLenseServer`:
+SysLense-Setup.exe (see the [README](../README.md)) installs the App as the Windows service `SysLenseServer`:
 LocalSystem, delayed auto-start, restart on failure. To run it in a console instead:
 
 ```powershell
@@ -18,12 +18,14 @@ Then open **https://127.0.0.1:7443/** and sign in with a Windows account that ma
 - **Certificate.** On first start the server creates a self-signed certificate for `localhost`, so the browser
   warns until you trust it or configure your own (see [Configuration](#configuration)).
 - **Loopback only.** The UI listens on 127.0.0.1 unless you allow otherwise.
-- **Updates.** `syslense install` replaces the program folder, including `appsettings.json`. Put your own settings in
+- **Port.** If another program has port 7443 at the first install, Setup takes the next free one and saves it in
+  `server.json`. The Start menu shortcut opens the right address.
+- **Updates.** Setup replaces the program folder, including `appsettings.json`. Put your own settings in
   `<data>\server.json`.
 
 ## Connecting to the Agent
 
-There is nothing to register. `syslense install` installs both (the Agent alone: `syslense-agent install`, see
+There is nothing to register. Setup installs both (the Agent alone: `syslense-agent install`, see
 [AGENT.md](AGENT.md)). The App reads `%ProgramData%\SysLense\agent.json` (readable by Administrators
 and SYSTEM only), which gives it:
 - the URL, `https://127.0.0.1:<Api:Port>`;
@@ -90,8 +92,8 @@ Three pages (SPEC §7, D-089), after a Windows sign-in (see Security). The UI li
        generated JSON is also shown, for `syslense-agent applog-add --file source.json`.
     Saving needs write access to `agent.json` (Administrators and SYSTEM only): run the App as its service or
     from an elevated prompt.
-  - **SQL Server:** how to add an instance and test the connection (`syslense-agent sql-setup`, `sql-add`,
-    `sql-test`).
+  - **SQL Server:** the script that creates the read-only login, with a **Copy script** button. SysLense never runs it.
+    Other commands: `syslense-agent sql-add`, `sql-test`.
   - **Data kept:** `Retention:Days` and `Retention:MaxSizeMb`.
   - **Health check:** business hours, rule thresholds and the optional daily run (off by default). **Save** writes
     them to `<data>\server.json`; the next run uses them.

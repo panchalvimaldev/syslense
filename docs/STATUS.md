@@ -135,8 +135,8 @@ server notes, the optional daily run, the Overview card and the Windows sign-in.
 
 | Part of SPEC §9–§11 | State |
 |---|---|
-| Release zip, `syslense install` / `status` / `uninstall` | Built. File handling and the launcher tested here; the packaged App ran and served a report |
-| Real install, update and uninstall (§11.3) | **Passed** in CI on a throwaway Windows Server 2025 (commit `e62beee`): services, sign-in, 127.0.0.1 only, no outbound connection, port kept on update, nothing left after uninstall. SQL Server was not read there (no service on the runner) |
+| `SysLense-Setup.exe` (D-108, replaces the zip) | Built and compiled; needs no .NET on the server |
+| Real install, update and uninstall (§11.3) | The zip version passed in CI on Windows Server 2025 (commit `e62beee`). **Setup has not been run yet:** `packaging/test-setup.ps1` runs in CI with the next push |
 | `dotnet build` / `dotnet test` | 0 warnings / 803 of 803 passed on the development machine |
 | CI on GitHub | Green since `e62beee`. It had failed since Phase 2 because of one test's setup (Query Store capture mode) |
 | Release workflow (attestation, draft release) | Written, not run yet |

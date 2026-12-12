@@ -4,86 +4,19 @@ using System.Text.Json.Nodes;
 namespace SysLense.Agent.Cli;
 
 /// <summary>
-/// The files of an installed SysLense: the program folder (as laid out in the release zip) and the data folders.
-/// No services, registry or certificates here, so all of it can be tested on temporary folders.
+/// The data folders of an installed SysLense. No services, registry or certificates here, so all of it can be tested
+/// on temporary folders. The program files are Setup's job.
 /// </summary>
 internal static class ProductFiles
 {
-    public const string AgentFolder = "Agent";
     public const string AppFolder = "App";
-    public const string AgentExe = "syslense-agent.exe";
     public const string AppExe = "syslense-server.exe";
-    public const string Launcher = "syslense.cmd";
 
-    private static readonly string[] s_folders = [AgentFolder, AppFolder];
-    private static readonly string[] s_rootFiles = [Launcher, "README.md", "LICENSE", "SECURITY.md", "THIRD-PARTY-NOTICES.md"];
+    /// <summary>Opens the web page; the Start menu shortcut points to it.</summary>
+    public const string Shortcut = "SysLense.url";
+
     private static readonly string[] s_agentData = ["agent.db", "agent.db-wal", "agent.db-shm"];
     private static readonly string[] s_appData = ["syslense.duckdb", "syslense.duckdb.wal", "server.json", "ui-certificate.pfx.dpapi"];
-
-    /// <summary>%ProgramFiles%\SysLense. Only administrators can write there, so nobody else can replace what the services run.</summary>
-    public static string InstallDirectory { get; } =
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "SysLense");
-
-    /// <summary>The package folder this executable runs from (the parent of <c>Agent</c>), or null when it is not a package.</summary>
-    public static string? FindPackage(string baseDirectory)
-    {
-        var root = Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(Path.GetFullPath(baseDirectory)));
-        return root is not null
-            && File.Exists(Path.Combine(root, AgentFolder, AgentExe))
-            && File.Exists(Path.Combine(root, AppFolder, AppExe))
-            && File.Exists(Path.Combine(root, Launcher))
-            ? root
-            : null;
-    }
-
-    /// <summary>
-    /// Copies the package into the program folder. New files are copied next to the old ones first, so a failed copy
-    /// (disk full) leaves the installed version as it was. The services must be stopped.
-    /// </summary>
-    public static void Deploy(string package, string target)
-    {
-        Directory.CreateDirectory(target);
-        foreach (var folder in s_folders)
-        {
-            var staged = Path.Combine(target, folder + ".new");
-            DeleteDirectory(staged);
-            CopyDirectory(Path.Combine(package, folder), staged);
-        }
-
-        foreach (var folder in s_folders)
-        {
-            var final = Path.Combine(target, folder);
-            DeleteDirectory(final);
-            Directory.Move(Path.Combine(target, folder + ".new"), final);
-        }
-
-        foreach (var file in s_rootFiles.Where(f => File.Exists(Path.Combine(package, f))))
-        {
-            File.Copy(Path.Combine(package, file), Path.Combine(target, file), overwrite: true);
-        }
-    }
-
-    /// <summary>Deletes what <see cref="Deploy"/> put in the program folder, and the folder itself when nothing else is in it.</summary>
-    public static void RemoveProgram(string target)
-    {
-        if (!Directory.Exists(target))
-        {
-            return;
-        }
-
-        foreach (var folder in s_folders)
-        {
-            DeleteDirectory(Path.Combine(target, folder));
-            DeleteDirectory(Path.Combine(target, folder + ".new"));
-        }
-
-        foreach (var file in s_rootFiles)
-        {
-            File.Delete(Path.Combine(target, file));
-        }
-
-        DeleteIfEmpty(target);
-    }
 
     /// <summary>
     /// Deletes the data. The machine folder belongs to SysLense and goes completely; from folders the user chose
@@ -140,20 +73,6 @@ internal static class ProductFiles
     {
         static string Normal(string p) => Path.TrimEndingDirectorySeparator(Path.GetFullPath(p)) + Path.DirectorySeparatorChar;
         return Normal(path).StartsWith(Normal(directory), StringComparison.OrdinalIgnoreCase);
-    }
-
-    private static void CopyDirectory(string source, string target)
-    {
-        Directory.CreateDirectory(target);
-        foreach (var directory in Directory.EnumerateDirectories(source, "*", SearchOption.AllDirectories))
-        {
-            Directory.CreateDirectory(Path.Combine(target, Path.GetRelativePath(source, directory)));
-        }
-
-        foreach (var file in Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories))
-        {
-            File.Copy(file, Path.Combine(target, Path.GetRelativePath(source, file)), overwrite: true);
-        }
     }
 
     /// <summary>Deletes a folder, waiting up to 10 seconds for a process that just stopped to let go of its files.</summary>

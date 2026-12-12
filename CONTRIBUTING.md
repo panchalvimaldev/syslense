@@ -13,7 +13,9 @@ dotnet test
 
 Warnings are errors. Some tests use SQL Server LocalDB and are skipped when it is not installed.
 
-Do not run `packaging/test-install.ps1` on your own machine: it installs and removes services. CI runs it on a
+`packaging/package.ps1 -Version 0.1.0` builds the installer into `artifacts/`.
+
+Do not run `packaging/test-setup.ps1` on your own machine: it installs and removes services. CI runs it on a
 throwaway one.
 
 ## Rules for every change

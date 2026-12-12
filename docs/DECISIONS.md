@@ -833,7 +833,7 @@ report on; stored reports do not change.
 - Not replaced: job names, custom log source names, URL paths, column names and file paths. SPEC §6.3 does not
   list them, and the advice needs them. The UI asks the user to read the text first.
 
-**D-104 — One zip and `syslense install`, no MSI.** Phase R; replaces D-028 and D-039.
+**D-104 — One zip and `syslense install`, no MSI.** Phase R; replaces D-028 and D-039. *Replaced by D-108 the same day.*
 - SPEC §9 allows either. A zip needs no extra tool and no extra licence. `syslense.cmd` is a thin launcher; the work
   is in the Agent's executable (`install-all`, `uninstall-all`), which already had the service and certificate code.
 - Both programs are published self-contained in their own folder, not as single files: a single file unpacks its
@@ -853,3 +853,17 @@ unknown publisher.
 
 **D-107 — The installer is tested in CI only.** Phase R. `packaging/test-install.ps1` changes the machine, so it
 refuses to run outside GitHub Actions without `-ThrowawayMachine`.
+
+**D-108 — A Setup program instead of the zip.** Phase R; the user's decision. Replaces D-104 and the question in D-105.
+- A zip and scripts are not how people install a tool on a server. `SysLense-Setup.exe` is built with Inno Setup: wizard,
+  Start menu shortcut, entry in the list of installed apps, unattended options. There is no second way to install.
+- **Licence:** the Inno Setup License is permissive (any use, keep the notices), but it is not literally MIT, Apache-2.0 or
+  BSD. It applies to the installer's own code, not to SysLense; noted in THIRD-PARTY-NOTICES, as for SQLite (D-029).
+- The compiler comes from a NuGet package pinned by version and hash, so nothing is installed on build machines.
+- Setup copies files; `syslense-agent.exe` does the rest (`stop-all`, `install-all`, `uninstall-all`). Both programs stay
+  self-contained in `%ProgramFiles%\SysLense`; the folder cannot be changed, for the reason in D-104.
+- **Data on uninstall:** asked in the wizard, with "No" as the default button. An unattended uninstall deletes it, as SPEC §9
+  says, unless `/KEEPDATA` is given.
+- Setup does not create the SQL Server login, although it could: scripts are only shown, never run. The Settings page
+  shows the script.
+- `measure.ps1` is gone: Task Manager shows the same CPU time and peak memory.

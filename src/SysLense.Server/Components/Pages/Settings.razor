@@ -1,10 +1,13 @@
 @page "/settings"
 @using Microsoft.Extensions.Options
 @using SysLense.Core.Logs
+@using SysLense.Core.Sql
 @using SysLense.Server.Agents
 @using SysLense.Server.Components.Settings
 @using SysLense.Server.Configuration
 @inject IOptionsMonitor<ServerOptions> Options
+@inject IJSRuntime JS
+@implements IAsyncDisposable
 
 <PageTitle>Settings · SysLense</PageTitle>
 
@@ -54,9 +57,19 @@
 
 <section class="panel" id="sql">
     <h2>SQL Server</h2>
-    <p class="small">SysLense reads SQL Server through a dedicated read-only login. To create it, run
-        <code>syslense-agent sql-setup</code> on this server and review the script it prints (SysLense never runs it). Local instances
-        are found automatically; add others with <code>syslense-agent sql-add</code>, and check access with <code>syslense-agent sql-test</code>.</p>
+    <p class="small">SysLense reads SQL Server through a read-only login. SysLense does not create it: a database administrator
+        runs this script once on each SQL Server instance of this server.</p>
+    <ol class="small">
+        <li>Copy the script and open it in SQL Server Management Studio, connected as a sysadmin.</li>
+        <li>Review it and run it. It grants read permissions only.</li>
+        <li>Wait a few minutes. The Overview page shows a message if SysLense still cannot read an instance.</li>
+    </ol>
+    <textarea class="mono script" readonly rows="12" @ref="_sqlBox" aria-label="Script that creates the read-only login">@s_sqlScript</textarea>
+    <div class="toolbar">
+        <button type="button" @onclick="CopySqlAsync">Copy script</button>
+        <span class="muted small" role="status">@_sqlCopied</span>
+    </div>
+    <p class="muted small">Run it again after creating new databases. To read a SQL Server on another machine, see <code>syslense-agent sql-add</code>.</p>
 </section>
 
 <section class="panel" id="retention">
@@ -69,6 +82,11 @@
 <HealthSettingsEditor />
 
 @code {
+    private static readonly string s_sqlScript = SqlSetupScript.Generate(SqlSetupScript.ServiceLogin, sqlLogin: false);
+
+    private ElementReference _sqlBox;
+    private IJSObjectReference? _copy;
+    private string? _sqlCopied;
     private IReadOnlyList<AppLogSourceOptions> _sources = [];
     private string? _readError;
     private string? _removeMessage;
@@ -76,6 +94,34 @@
     private AgentConfigWriter Writer => AgentConfigWriter.ForAgent(LocalAgent.ConfigPath(Options.CurrentValue.Agent));
 
     protected override void OnInitialized() => Load();
+
+    private async Task CopySqlAsync()
+    {
+        try
+        {
+            _copy ??= await JS.InvokeAsync<IJSObjectReference>("import", "./js/copy.js");
+            _sqlCopied = await _copy.InvokeAsync<bool>("copy", _sqlBox) ? "Copied." : "The text is selected: press Ctrl+C.";
+        }
+        catch (JSException)
+        {
+            _sqlCopied = "Select the text and press Ctrl+C.";
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_copy is not null)
+        {
+            try
+            {
+                await _copy.DisposeAsync();
+            }
+            catch (JSDisconnectedException)
+            {
+                // The browser is gone.
+            }
+        }
+    }
 
     private void Load() => (_sources, _readError) = Writer.ReadSources();
 

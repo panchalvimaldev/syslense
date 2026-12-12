@@ -48,6 +48,10 @@ internal static class AgentConfigFile
     public static string? GetString(JsonObject root, string section, string key) =>
         root[AgentOptions.SectionName]?[section]?[key] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
 
+    /// <summary><c>SysLense:{section}:Port</c>, or null when it is not set.</summary>
+    public static int? GetPort(JsonObject root, string section) =>
+        root[AgentOptions.SectionName]?[section]?["Port"] is JsonValue v && v.TryGetValue<int>(out var port) ? port : null;
+
     private static JsonObject GetOrAdd(JsonObject parent, string name)
     {
         if (parent[name] is JsonObject existing)

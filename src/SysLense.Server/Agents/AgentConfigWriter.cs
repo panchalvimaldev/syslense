@@ -140,7 +140,7 @@ internal sealed class AgentConfigWriter(string path, bool secure)
     }
 
     private string NotInstalled() =>
-        $"The SysLense Agent is not installed on this server ({Path} not found). Install it with 'syslense-agent install' first.";
+        $"The SysLense Agent is not installed on this server ({Path} not found). Run SysLense-Setup.exe on this server first.";
 
     private static int Remove(JsonArray list, string name)
     {

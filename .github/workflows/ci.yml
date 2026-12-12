@@ -67,4 +67,4 @@ jobs:
         run: ./packaging/package.ps1 -Version 0.0.0-ci
 
       - name: Install, update and uninstall
-        run: ./packaging/test-install.ps1 -Zip (Get-Item artifacts/*.zip).FullName
+        run: ./packaging/test-setup.ps1 -Setup (Get-Item artifacts/SysLense-Setup-*.exe).FullName

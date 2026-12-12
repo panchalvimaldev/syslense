@@ -1,4 +1,4 @@
-// "Copy for AI": copies the text of a textarea to the clipboard. Local module, no dependencies, no network calls.
+// Copies the text of a textarea to the clipboard. Local module, no dependencies, no network calls.
 
 export async function copy(box) {
     try {

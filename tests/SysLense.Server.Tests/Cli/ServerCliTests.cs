@@ -84,7 +84,7 @@ public sealed class ServerStatusCommandTests : IDisposable
     {
         (await ServerCli.StatusAsync(Context, Options(), _ct)).Should().Be(1);
 
-        _out.ToString().Should().Contain("Not ready").And.Contain("not installed").And.Contain("syslense-agent install");
+        _out.ToString().Should().Contain("Not ready").And.Contain("not installed").And.Contain("SysLense-Setup.exe");
     }
 
     [Fact]

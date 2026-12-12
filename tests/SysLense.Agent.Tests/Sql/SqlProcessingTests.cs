@@ -3,6 +3,7 @@ using SysLense.Agent.Configuration;
 using SysLense.Agent.Sql;
 using SysLense.Agent.Tests.Support;
 using SysLense.Contracts;
+using SysLense.Core.Sql;
 
 namespace SysLense.Agent.Tests.Sql;
 

@@ -2,6 +2,7 @@ using System.Text.Json.Nodes;
 using Microsoft.Extensions.Configuration;
 using SysLense.Agent.Configuration;
 using SysLense.Agent.Sql;
+using SysLense.Core.Sql;
 
 namespace SysLense.Agent.Cli;
 

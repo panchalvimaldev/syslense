@@ -6,7 +6,7 @@ never writes to monitored systems.
 
 ## Install
 
-`syslense install` from the release zip installs the Agent and the App (see the [README](../README.md)). To install or
+SysLense-Setup.exe installs the Agent and the App (see the [README](../README.md)). To install or
 repair only the Agent, run this from an elevated prompt, with the program in a stable folder that only administrators
 can write to:
 
@@ -36,7 +36,7 @@ Other commands:
 | `syslense-agent status` | Show the service state, config and buffer statistics (elevation is needed to read the buffer) |
 | `syslense-agent api-key` | Replace the API key (the App on this server picks up the new one by itself). The running service needs no restart |
 | `syslense-agent uninstall [--purge]` | Remove the service; `--purge` also deletes the certificate and data |
-| `syslense-agent install-all`, `uninstall-all` | What `syslense install` and `syslense uninstall` run: both services, the program folder, and on uninstall the data |
+| `syslense-agent stop-all`, `install-all`, `uninstall-all` | Used by Setup: stop, set up and remove both services |
 | `syslense-agent run` | Run in the console (this is also how the service starts it) |
 | `syslense-agent sql-setup [--login <name>] [--sql-login]` | Print the T-SQL that creates the read-only monitoring login. SysLense never runs it |
 | `syslense-agent sql-add --name <n> --server <addr> [...]` | Monitor a SQL Server instance (see [SQL Server collector](#sql-server-collector)). Needs elevation |
@@ -429,5 +429,5 @@ pipe), or any instance named in the `SYSLENSE_TEST_SQL` environment variable. Th
 `SysLenseTest_<id>`, read it and drop it. Nothing else on the instance is changed. They skip when no instance is
 available.
 
-Build the release zip (both programs, self-contained) with `packaging/package.ps1 -Version 0.1.0` (output:
+Build the installer (both programs, self-contained) with `packaging/package.ps1 -Version 0.1.0` (output:
 `artifacts/`).

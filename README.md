@@ -16,34 +16,24 @@ moments and what was running, findings with fixes, and the server size you need.
 
 ## Install
 
-You need Windows Server 2016 or later, 64-bit. .NET does not have to be installed.
+You need Windows Server 2016 or later, 64-bit. Nothing else has to be installed, and no restart is needed.
 
-1. Download `syslense-<version>-win-x64.zip` from the Releases page. [SECURITY.md](SECURITY.md) says how to check it.
-2. Right-click the file, choose **Properties**, tick **Unblock**, and extract it.
-3. In an elevated PowerShell prompt, in the extracted folder:
+1. Download `SysLense-Setup-<version>.exe` from the Releases page and run it on the server.
+2. Follow the wizard. At the end it opens SysLense in the browser; sign in as a local administrator. The browser warns
+   about the certificate, because SysLense made it itself.
+3. If the server runs SQL Server, open **Settings > SQL Server** in SysLense and follow the three steps there. A database
+   administrator reviews and runs a script that creates a read-only login.
 
-   ```powershell
-   .\syslense.cmd install
-   ```
+Run a health check after a day or more of collecting. Seven days show a full week.
 
-4. If the server runs SQL Server, the installer prints a script that creates a read-only login. Review it and run it
-   as a sysadmin.
-5. On the server, open **https://127.0.0.1:7443/** and sign in as a local administrator. The browser warns about the
-   self-signed certificate.
+- **Open it later:** Start menu, **SysLense**.
+- **Update:** run the newer Setup. Data and settings are kept.
+- **Uninstall:** Windows **Installed apps** (or **Programs and Features**), **SysLense**. It asks whether to delete the collected
+  data too.
+- **Unattended:** `SysLense-Setup-<version>.exe /VERYSILENT /NORESTART`. The uninstaller takes the same options and then
+  also deletes the data, unless you add `/KEEPDATA`.
 
-Open **Health check** after a day or more of collecting, and run it. Seven days show a full week.
-
-To update, extract the new zip and run `install` again. Data and settings are kept. To check the services, run
-`syslense status` in `C:\Program Files\SysLense`.
-
-## Uninstall
-
-```powershell
-& "$env:ProgramFiles\SysLense\syslense.cmd" uninstall
-```
-
-This removes the services, the program, the certificate and all collected data. Add `--keep-data` to keep the data.
-If you created the SQL Server login, drop it yourself.
+Testing it on a real server before the first release: [docs/REAL-WORLD-TEST.md](docs/REAL-WORLD-TEST.md).
 
 ## What it collects
 

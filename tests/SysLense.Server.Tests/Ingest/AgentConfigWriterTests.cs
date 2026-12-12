@@ -91,7 +91,7 @@ public sealed class AgentConfigWriterTests : IDisposable
     {
         var writer = new AgentConfigWriter(ConfigPath, secure: false);
 
-        writer.ReadSources().Error.Should().Contain("not installed").And.Contain("syslense-agent install");
+        writer.ReadSources().Error.Should().Contain("not installed").And.Contain("SysLense-Setup.exe");
         writer.Save(Source("Orders")).Errors.Should().ContainSingle().Which.Should().Contain("not installed");
         File.Exists(ConfigPath).Should().BeFalse();
     }

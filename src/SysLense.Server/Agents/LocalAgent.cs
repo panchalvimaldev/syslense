@@ -59,7 +59,7 @@ internal static class LocalAgent
         {
             problem = error
                 ?? (file is { ApiEnabled: false } ? "The SysLense Agent's API is disabled (SysLense:Api:Enabled in agent.json)."
-                    : "The SysLense Agent on this server is not fully set up (no certificate or API key yet). Run 'syslense-agent install' from an elevated prompt.");
+                    : "The SysLense Agent on this server is not fully set up (no certificate or API key yet). Run SysLense-Setup.exe again.");
         }
 
         return new LocalAgentStatus(agent, problem);
@@ -75,7 +75,7 @@ internal static class LocalAgent
             {
                 if (!File.Exists(path))
                 {
-                    return (null, $"The SysLense Agent is not installed on this server ({path} not found). Install it with 'syslense-agent install'.");
+                    return (null, $"The SysLense Agent is not installed on this server ({path} not found). Run SysLense-Setup.exe on this server.");
                 }
 
                 var info = new FileInfo(path);

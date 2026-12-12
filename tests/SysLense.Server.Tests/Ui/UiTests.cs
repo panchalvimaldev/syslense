@@ -116,7 +116,7 @@ public sealed class UiSmokeTests : IAsyncDisposable
 
         var html = await client.GetStringAsync(new Uri("/", UriKind.Relative), _ct);
 
-        html.Should().Contain("Not collecting yet").And.Contain("not installed on this server").And.Contain("syslense-agent install")
+        html.Should().Contain("Not collecting yet").And.Contain("not installed on this server").And.Contain("SysLense-Setup.exe")
             .And.NotContain("agent add", "there is nothing to register: the App finds the local Agent");
         html.Should().NotContain("agent-select\" value=\"local\"", "there is no server picker");
         html.Should().Contain("No data in the last 24 hours yet").And.Contain("No health check has been run yet");
@@ -380,7 +380,7 @@ public sealed class UiSmokeTests : IAsyncDisposable
         var html = await client.GetStringAsync(new Uri("/settings", UriKind.Relative), _ct);
         html.Should().Contain("<h1>Settings</h1>").And.Contain("Custom log sources").And.Contain("1. Sample lines")
             .And.Contain("3. Jobs and events (optional)").And.Contain("5. Save to the Agent").And.Contain("Save source")
-            .And.Contain("Data kept").And.Contain("sql-setup");
+            .And.Contain("Data kept").And.Contain("Copy script").And.Contain("GRANT VIEW SERVER STATE TO [NT SERVICE\\SysLenseAgent]");
         foreach (var preset in AppLogFormat.Presets.Keys)
         {
             html.Should().Contain($"<option value=\"{preset}\"");
