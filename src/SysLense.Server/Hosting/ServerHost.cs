@@ -8,6 +8,7 @@ using SysLense.Server.Agents;
 using SysLense.Server.Components;
 using SysLense.Server.Configuration;
 using SysLense.Server.Dashboard;
+using SysLense.Server.HealthCheck;
 using SysLense.Server.Ingest;
 using SysLense.Server.Security;
 using SysLense.Server.Storage;
@@ -74,6 +75,9 @@ internal static partial class ServerHost
         builder.Services.AddSingleton<IValidateOptions<ServerOptions>, ServerOptionsValidator>();
         builder.Services.AddSingleton(new ServerDataDirectory(dataDirectory));
         AddServerServices(builder.Services, options, dataDirectory);
+        builder.Services.AddUiAccess(options.Ui);
+        var devToolbox = new DevToolboxGate(builder.Environment.IsDevelopment() || options.Ui.DevToolbox);
+        builder.Services.AddSingleton(devToolbox);
 
         builder.Services.AddRazorComponents().AddInteractiveServerComponents();
 
@@ -82,7 +86,11 @@ internal static partial class ServerHost
         {
             kestrel.AddServerHeader = false;
             var certificate = UiCertificate.Load(options.Ui, dataDirectory, protector);
-            kestrel.Listen(IPAddress.Parse(options.Ui.BindAddress), options.Ui.Port, listen => listen.UseHttps(certificate));
+            kestrel.Listen(IPAddress.Parse(options.Ui.BindAddress), options.Ui.Port, listen =>
+            {
+                listen.Protocols = UiAccess.Protocols(options.Ui);
+                listen.UseHttps(certificate);
+            });
         });
 
         configure?.Invoke(builder);
@@ -106,11 +114,30 @@ internal static partial class ServerHost
                 "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'";
             await next(context).ConfigureAwait(false);
         });
+        if (!devToolbox.Enabled)
+        {
+            // The developer page does not exist unless enabled (Development, or Ui:DevToolbox).
+            app.Use(async (context, next) =>
+            {
+                if (context.Request.Path.StartsWithSegments(DevToolboxGate.Path, StringComparison.OrdinalIgnoreCase))
+                {
+                    context.Response.StatusCode = StatusCodes.Status404NotFound;
+                    return;
+                }
+
+                await next(context).ConfigureAwait(false);
+            });
+        }
+
+        // After the developer-page gate, so /dev/toolbox is a 404 for everyone when it is off.
+        app.UseAuthentication();
+        app.UseAuthorization();
         app.UseAntiforgery();
         app.MapStaticAssets();
         // Our CSP above already sets frame-ancestors; without this Blazor would send a second CSP header.
         app.MapRazorComponents<App>().AddInteractiveServerRenderMode(o => o.ContentSecurityFrameAncestorsPolicy = null);
-        app.MapGet("/healthz", () => Results.Ok(new { status = "ok", product = "SysLense" }));
+        app.MapGet("/healthz", () => Results.Ok(new { status = "ok", product = "SysLense" })).AllowAnonymous();
+        app.MapHealthReportExport();
 
         LogStarting(app.Logger, dataDirectory, options.Ui.BindAddress, options.Ui.Port);
         return app;
@@ -129,6 +156,10 @@ internal static partial class ServerHost
         services.AddHostedService<RetentionService>();
         services.AddSingleton<DashboardQueries>();
         services.AddToolbox();
+        services.AddSingleton<HealthCheckRunner>();
+        services.AddSingleton<HealthScheduler>();
+        services.AddHostedService(sp => sp.GetRequiredService<HealthScheduler>());
+        services.AddSingleton<HealthSettingsWriter>();
     }
 
     /// <summary>

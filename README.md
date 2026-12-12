@@ -25,8 +25,9 @@ dotnet test
 | `src/SysLense.Server` | The App: imports from the local Agent, storage, UI, reports (`syslense-server`) |
 | `tests/` | Unit tests and shared anonymised fixtures |
 
-Status: Phase M2 — Agent (perf counters, IIS logs, SQL Server, event log, application logs, scheduled tasks, local
+Status: Phase H — Agent (perf counters, IIS logs, SQL Server, event log, application logs, scheduled tasks, local
 buffer, loopback pull API — see [docs/AGENT.md](docs/AGENT.md)) and App, which imports from the Agent on the same
-server (DuckDB; Overview, Health check and Settings pages — see [docs/SERVER.md](docs/SERVER.md)). Current state:
+server (DuckDB; Overview, Health check and Settings pages — see [docs/SERVER.md](docs/SERVER.md); the health check's
+rules are in [docs/RULES.md](docs/RULES.md)). Current state:
 [docs/STATUS.md](docs/STATUS.md).
 See [CHANGELOG.md](CHANGELOG.md) and [docs/DECISIONS.md](docs/DECISIONS.md).

@@ -161,3 +161,20 @@ table.data .msg { max-width: 520px; word-break: break-word; }
 .wiz-row { display: grid; grid-template-columns: 1fr 2fr 2fr 2fr auto; gap: 8px; margin-bottom: 6px; }
 .wiz-json { white-space: pre-wrap; }
 input.mono, .mono { font-family: Consolas, "Cascadia Mono", monospace; }
+
+/* Health check page (the report sections use ReportHtml.Css). */
+#past .state { display: inline-block; padding: 1px 8px; border-radius: 4px; font-weight: 600; font-size: 12px; }
+#past .Healthy { background: #dcfce7; color: var(--ok); }
+#past .WorthALook { background: #fef3c7; color: var(--warn); }
+#past .NeedsAttention { background: #fee2e2; color: var(--bad); }
+#past tr.selected td { background: #f0f6ff; }
+.ai-box textarea { width: 100%; font-family: Consolas, "Cascadia Mono", monospace; font-size: 12px; }
+input.note { min-width: 360px; }
+button.link { background: none; border: none; color: #0969da; cursor: pointer; padding: 0; margin: 0 0 8px; }
+.settings-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px 16px; margin-bottom: 12px; }
+.settings-grid label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
+.settings-grid label.check { flex-direction: row; align-items: center; }
+.report-state { display: inline-block; padding: 1px 8px; border-radius: 4px; font-weight: 600; font-size: 12px; margin-right: 6px; }
+.report-state.Healthy { background: #dcfce7; color: var(--ok); }
+.report-state.WorthALook { background: #fef3c7; color: var(--warn); }
+.report-state.NeedsAttention { background: #fee2e2; color: var(--bad); }

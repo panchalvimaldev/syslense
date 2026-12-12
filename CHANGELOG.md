@@ -5,6 +5,53 @@ versions follow SemVer once releases start.
 
 ## [Unreleased]
 
+### Phase H — Health check (2026-12-12)
+
+Run all checks, apply fixed rules, and get a report with fixes and sizing (SPEC §6). Details: D-095 to D-103;
+rules: `docs/RULES.md`.
+
+#### Added
+- **22 rules** in `SysLense.Core/HealthCheck`, each with evidence, the reason, what to do and, where useful, a
+  script that is only shown. Thresholds and business hours are configurable.
+- **Report:** summary with the top 3 actions, resource usage with charts, worst moments with what was running,
+  findings, server size needed, notes and coverage. The last 50 are kept.
+- **HTML export** as one self-contained file, with an **Anonymise** option.
+- **Copy for AI:** a redacted plain-text summary in a box to read and copy. Nothing is sent.
+- **Server notes:** mark a finding as "Expected — ignore"; edit the notes in Settings.
+- **Daily health check,** off by default.
+- **Settings page:** business hours, rule thresholds, daily run and notes, saved to `server.json`.
+- **Overview:** a card with the latest health check.
+- **Windows sign-in** for the web UI (`Ui:Authentication`, `Ui:AllowedGroups`), on by default for local
+  Administrators. New package: `Microsoft.AspNetCore.Authentication.Negotiate` (MIT).
+- **Tests:** the reference scenario (SPEC §11.1, one test per item), a healthy server with one slow query
+  (§11.2), and a health check with AI text and export in the "no outbound connections" test.
+
+#### Changed
+- **The web UI now asks for a Windows sign-in.** Set `Ui:Authentication` = `None` to go back (loopback only).
+- **Checks extended for the rules:** request storms and URLs called together (`iis_requests_window`), a threshold
+  for `find_spikes`, job run times (`sql_jobs`), maintenance sessions and profile (`sql_index_maintenance`), and
+  index differences between databases (`sql_index_usage`).
+
+### Before Phase H — review fixes (2026-12-11)
+
+#### Changed
+- **`/dev/toolbox` is off by default.** It is on only in the Development environment or with `Ui:DevToolbox` = true.
+  Otherwise every path under it returns 404.
+- **Scanner rule (`iis_scanners`, D-093).** A client is flagged only with ≥ 50 not-found errors within a sliding
+  10-minute window AND ≥ 80% of its requests in that window being 404s. Each flagged client shows its worst
+  period. The numbers are configurable: `Toolbox:ScannerMinNotFound`, `Toolbox:ScannerMinNotFoundPct` and
+  `Toolbox:ScannerWindowMinutes`.
+- Store: the per-client top-URL lookup is now its own method (`GetIisClientTopUrlsAsync`), shared by
+  `iis_requests_window` and `iis_scanners`.
+
+#### Added
+- **Tests:**
+  - the developer page returns 404 in a default Production setup;
+  - the scanner rule's thresholds are configurable;
+  - the default bind address is loopback.
+- **Large-data performance test** (trait `Category=Performance`): 45 days, about 5 million IIS rows plus
+  60-second counters. Every check tested runs in under 2 s; the limit is 30 s. Times are in STATUS §0.3.
+
 ### Phase T — Toolbox (2026-12-11)
 
 The 20 read-only checks of SPEC §5, with tests on synthetic data, and a hidden developer page to run them.

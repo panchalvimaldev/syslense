@@ -101,10 +101,10 @@ public sealed class UiSmokeTests : IAsyncDisposable
         _dir.Dispose();
     }
 
-    private async Task<HttpClient> StartAsync(AgentConfig? agent = null)
+    private async Task<HttpClient> StartAsync(AgentConfig? agent = null, params string[] args)
     {
         WriteServerJson(_dir.Path, agent);
-        _app = ServerHost.Build([$"--SysLense:DataDirectory={_dir.Path}"], b => b.WebHost.UseTestServer());
+        _app = ServerHost.Build([$"--SysLense:DataDirectory={_dir.Path}", "--SysLense:Ui:Authentication=None", .. args], b => b.WebHost.UseTestServer());
         await _app.StartAsync(_ct);
         return _app.GetTestClient();
     }
@@ -138,9 +138,24 @@ public sealed class UiSmokeTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task DevToolbox_Is404_InADefaultProductionSetup()
+    {
+        var client = await StartAsync(null, "--environment=Production");
+
+        foreach (var path in new[] { "/dev/toolbox", "/dev/toolbox?check=server_overview&run=true", "/DEV/Toolbox/" })
+        {
+            using var res = await client.GetAsync(new Uri(path, UriKind.Relative), _ct);
+            res.StatusCode.Should().Be(HttpStatusCode.NotFound, path);
+            (await res.Content.ReadAsStringAsync(_ct)).Should().NotContain("server_overview");
+        }
+
+        _app!.Services.GetRequiredService<SysLense.Server.Toolbox.DevToolboxGate>().Enabled.Should().BeFalse();
+    }
+
+    [Fact]
     public async Task DevToolbox_ListsEveryCheck_RunsOneFromTheQuery_AndIsNotInTheMenu()
     {
-        var client = await StartAsync();
+        var client = await StartAsync(null, "--SysLense:Ui:DevToolbox=true");
 
         var page = await client.GetStringAsync(new Uri("/dev/toolbox", UriKind.Relative), _ct);
         page.Should().Contain("<h1>Toolbox</h1>").And.Contain("value=\"server_overview\"").And.Contain("value=\"end_of_support\"").And.NotContain("id=\"result\"");
@@ -156,9 +171,57 @@ public sealed class UiSmokeTests : IAsyncDisposable
     }
 
     [Fact]
-    public async Task HealthCheck_IsAPlaceholderUntilPhaseH() =>
+    public async Task HealthCheck_WithoutReports_OffersARun() =>
         (await (await StartAsync()).GetStringAsync(new Uri("/health-check", UriKind.Relative), _ct))
-            .Should().Contain("<h1>Health check</h1>").And.Contain("Not available yet");
+            .Should().Contain("<h1>Health check</h1>").And.Contain("Run health check").And.Contain("No health check has been run yet")
+            .And.NotContain("Not available yet");
+
+    [Fact]
+    public async Task HealthCheck_RunOnAnEmptyStore_SavesAReport_ShownOnThePagesAndExported()
+    {
+        var client = await StartAsync();
+        var runner = _app!.Services.GetRequiredService<SysLense.Server.HealthCheck.HealthCheckRunner>();
+        var now = DateTime.UtcNow;
+
+        var report = await runner.RunAsync(now.AddDays(-1), now, "manual", _ct);
+
+        report.Coverage.Sources.Should().Contain(s => !s.Available, "nothing was collected");
+        var page = await client.GetStringAsync(new Uri("/health-check/" + report.Id, UriKind.Relative), _ct);
+        page.Should().Contain("Summary").And.Contain("Data coverage").And.Contain("Copy for AI").And.Contain("Export as HTML");
+        (await client.GetStringAsync(new Uri("/", UriKind.Relative), _ct)).Should().Contain("Open the report");
+
+        using var export = await client.GetAsync(new Uri($"/health-check/report/{report.Id}.html?anonymise=true", UriKind.Relative), _ct);
+        export.StatusCode.Should().Be(HttpStatusCode.OK);
+        export.Content.Headers.ContentType!.MediaType.Should().Be("text/html");
+        var html = await export.Content.ReadAsStringAsync(_ct);
+        html.Should().StartWith("<!DOCTYPE html>").And.Contain("anonymised").And.NotContain("<script");
+        (await client.GetAsync(new Uri("/health-check/report/nope.html", UriKind.Relative), _ct)).StatusCode.Should().Be(HttpStatusCode.NotFound);
+    }
+
+    [Fact]
+    public async Task WindowsSignIn_IsTheDefault_PagesNeedIt_DevToolboxStays404()
+    {
+        // Negotiate needs Kestrel (not TestServer): a real listener on a free loopback port, no sign-in sent.
+        WriteServerJson(_dir.Path, null);
+        int port;
+        using (var probe = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0))
+        {
+            probe.Start();
+            port = ((IPEndPoint)probe.LocalEndpoint).Port;
+        }
+
+        _app = ServerHost.Build([$"--SysLense:DataDirectory={_dir.Path}", $"--SysLense:Ui:Port={port}"]);
+        await _app.StartAsync(_ct);
+        using var handler = new HttpClientHandler { ServerCertificateCustomValidationCallback = HttpClientHandler.DangerousAcceptAnyServerCertificateValidator };
+        using var client = new HttpClient(handler) { BaseAddress = new Uri($"https://127.0.0.1:{port}/") };
+
+        using var home = await client.GetAsync(new Uri("/", UriKind.Relative), _ct);
+        home.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        home.Headers.WwwAuthenticate.Should().Contain(h => h.Scheme == "Negotiate");
+        (await client.GetAsync(new Uri("/health-check/report/x.html", UriKind.Relative), _ct)).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        (await client.GetAsync(new Uri("/dev/toolbox", UriKind.Relative), _ct)).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await client.GetAsync(new Uri("/healthz", UriKind.Relative), _ct)).StatusCode.Should().Be(HttpStatusCode.OK);
+    }
 
     [Fact]
     public async Task Pages_SendSecurityHeaders_AndReferenceOnlyLocalAssets()

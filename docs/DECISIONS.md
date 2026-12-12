@@ -742,8 +742,9 @@ The existing filter stays (only requests that are long-running, blocked or block
 - Result data is plain objects written as JSON with reflection (`ToolboxJson`), allowed in the App (not
   trimmed). The health check (Phase H) and "Copy for AI" will use the same results.
 - The developer page `/dev/toolbox` is a normal page that is not in the menu. Its parameters are query-string
-  values, so a GET renders the result (used by the smoke test). It has the same protection as the rest of the
-  UI (127.0.0.1 only by default; sign-in in Phase H).
+  values, so a GET renders the result (used by the smoke test). It exists only in the Development environment or
+  with `Ui:DevToolbox` = true (default false): otherwise a middleware answers 404 for `/dev/toolbox`, and the page
+  renders nothing if reached by in-app navigation. A test checks the 404 in a default Production setup.
 
 **D-093 — Toolbox heuristics and thresholds.** Phase T. All are generic: no product, customer or path names.
 - `find_spikes` periods: CPU ≥ 80%, memory ≥ 90% of RAM used, disk latency ≥ 20 ms (worse of read and write);
@@ -751,7 +752,12 @@ The existing filter stays (only requests that are long-running, blocked or block
   Page life: drops of 50% or more against the highest value of the previous 30 minutes, merged within that time.
 - `resource_summary`: statistics over per-minute averages; the peak is the highest per-minute maximum. Bytes
   moved = per-minute rate × 60 s; the monthly figure scales the minutes with data to 30 days.
-- `iis_scanners`: clients with 20 or more 404s. Path classes: backup/archive files (extensions such as `.bak`,
+- `iis_scanners`: a client counts as a scanner only if, in some period of 10 minutes, it got at least 50 404s
+  **and** at least 80% of its requests in that period were 404s. The period slides minute by minute over the
+  client's per-minute rows (all sites summed), so a burst that crosses a 10-minute boundary still counts. The three
+  numbers are settings: `Toolbox:ScannerMinNotFound` (50), `Toolbox:ScannerMinNotFoundPct` (80),
+  `Toolbox:ScannerWindowMinutes` (10). The first rule (20 or more 404s over the whole window) also flagged busy
+  normal users with a few broken links, and ignored how fast the 404s came. Path classes: backup/archive files (extensions such as `.bak`,
   `.old`, `.zip`, `.7z`, `.tar`, `.gz`, `.sql`, `.mdf`, `.dump`, or a file name containing backup, bak, dump or
   archive); hidden files (`.git`, `.svn`, `.env`, `.htaccess`, `.ssh` and similar path segments, and `web.config`);
   admin pages (`wp-admin`, `wp-login.php`, `phpmyadmin`, `admin.php`, `xmlrpc.php`, `cgi-bin`). Risky extensions =
@@ -782,3 +788,47 @@ The existing filter stays (only requests that are long-running, blocked or block
     step messages.
 - The `sql-setup` script grants SELECT on `dbo.CommandLog` only where the table exists, through `EXEC`, so the
   script still runs on servers without it.
+
+**D-095 — Rules read the checks' JSON, in Core.** Phase H.
+- `HealthRules`, `Moments`, `Sizing`, `ReportBuilder`, `ReportHtml`, `AiSummary` and `Anonymiser` live in
+  `SysLense.Core` and see only check outputs (JSON), never the store. The rules are static methods in one list;
+  there is no plug-in system.
+
+**D-096 — A health check runs in two stages.** Phase H.
+- Stage 1 runs every check over the whole period. `Moments.Pick` then chooses at most 6 worst moments (3 per
+  kind), and stage 2 runs the window checks on each, to say what was running.
+- Custom logs of a moment are read up to 24 hours past its end, so a job that ended later is not shown as
+  "still running". One run at a time.
+
+**D-097 — Checks extended rather than duplicated.** Phase H. The rules needed data the checks did not give:
+request storms, URLs called together, a `find_spikes` threshold, job run times, maintenance sessions and profile,
+and index differences between databases. They were added to the existing checks, so the developer page shows them.
+
+**D-098 — A slow-query rule, not listed in SPEC §6.2.** Phase H. SPEC §11.2 requires the health check to find one
+slow query on a healthy server, and no listed rule does. `sql-slow-query`: average of 1 s or more, at least 2 runs.
+
+**D-099 — Sizing formulas.** Phase H. In RULES.md, "Server size". SPEC §6.3 gives the targets; added here: the
+worst sustained burst must fit under 95% and the peak minute under 90% (the upper vCPU value), SQL Server's
+need is its data + 20% + 1 GB, and results are rounded up to common sizes.
+
+**D-100 — Windows sign-in for the UI.** Phase H; replaces the "no authentication yet" part of D-034.
+- Negotiate, required for every endpoint except `/healthz`. HTTP/1.1 only while it is on, because Negotiate does
+  not work over HTTP/2.
+- Default: the local Administrators group. Membership also counts when UAC has filtered the group out of the
+  token (a deny-only SID), so an administrator needs no elevated browser.
+- `None` is allowed on loopback only.
+
+**D-101 — Health settings are saved in `server.json`.** Phase H. The App writes only the `SysLense:Health`
+section and keeps the rest. The file reloads, so no restart is needed. Comments in the file are lost on save.
+
+**D-102 — Reports and notes.** Phase H. Reports are stored as JSON in `health_reports` (the last 50), outside
+retention by age. A note belongs to a finding's key (rule + object), not its numbers, and applies from the next
+report on; stored reports do not change.
+
+**D-103 — Anonymising by known names.** Phase H.
+- Names come from the check outputs, all index snapshots and the SQL text shown, and are replaced everywhere in
+  the report. IP addresses (IPv4 and IPv6) are found by pattern.
+- Ordinary words used as names ("Users", "web") are replaced only where they are written as identifiers.
+- "Copy for AI" also removes SQL literals and URL query strings.
+- Not replaced: job names, custom log source names, URL paths, column names and file paths. SPEC §6.3 does not
+  list them, and the advice needs them. The UI asks the user to read the text first.

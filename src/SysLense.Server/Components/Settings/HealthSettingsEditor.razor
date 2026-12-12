@@ -1,0 +1,123 @@
+@* Health check settings (SPEC §6.6): business hours, thresholds, the daily run and the server notes. Saved to
+   <data>\server.json (SysLense:Health), which is reloaded on change. *@
+@using Microsoft.Extensions.Options
+@using SysLense.Core.HealthCheck
+@using SysLense.Server.Configuration
+@using SysLense.Server.HealthCheck
+@using SysLense.Server.Storage
+@inject IOptionsMonitor<ServerOptions> Options
+@inject HealthSettingsWriter Writer
+@inject DuckDbStore Store
+
+<section class="panel" id="health">
+    <h2>Health check: business hours, thresholds and notes</h2>
+    <p class="muted small">Used by the next health check. Saved to <code>@Writer.FilePath</code>.</p>
+
+    <h3>Business hours (server local time)</h3>
+    <div class="settings-grid">
+        <label>Days (e.g. Mon-Fri, or Mon,Tue,Sat) <input @bind="_s.BusinessDays" aria-label="Business days" /></label>
+        <label>Start <input type="time" @bind="_s.BusinessStart" aria-label="Business start" /></label>
+        <label>End <input type="time" @bind="_s.BusinessEnd" aria-label="Business end" /></label>
+    </div>
+
+    <h3>Thresholds</h3>
+    <div class="settings-grid">
+        <label>CPU burst: at least (%) <input type="number" @bind="_s.CpuBurstPct" /></label>
+        <label>CPU burst: for at least (minutes) <input type="number" @bind="_s.CpuBurstMinutes" /></label>
+        <label>Page life drop (%) <input type="number" @bind="_s.PageLifeDropPct" /></label>
+        <label>Memory commit (% of RAM) <input type="number" @bind="_s.MemoryCommitPct" /></label>
+        <label>SQL Server share of RAM (%) <input type="number" @bind="_s.SqlMemorySharePct" /></label>
+        <label>Disk full: warn (days) <input type="number" @bind="_s.DiskFullWarnDays" /></label>
+        <label>Disk full: urgent (days) <input type="number" @bind="_s.DiskFullUrgentDays" /></label>
+        <label>Slow query: average (ms) <input type="number" @bind="_s.SlowQueryMs" /></label>
+        <label>Heavy job (minutes) <input type="number" @bind="_s.HeavyJobMinutes" /></label>
+        <label>Forwarded records (%) <input type="number" @bind="_s.ForwardedRecordsPct" /></label>
+        <label>Table scans a day <input type="number" @bind="_s.TableScansPerDay" /></label>
+        <label>Index reads a day <input type="number" @bind="_s.IndexReadsPerDay" /></label>
+        <label>"Called together": slower by (×) <input type="number" @bind="_s.SlowerRatio" /></label>
+        <label>SQL Agent job history: at least (days) <input type="number" @bind="_s.JobHistoryMinDays" /></label>
+    </div>
+
+    <h3>Daily run</h3>
+    <div class="settings-grid">
+        <label class="check"><input type="checkbox" @bind="_s.DailyRun" /> Run a health check every day</label>
+        <label>At (server local time) <input type="time" @bind="_s.DailyAt" aria-label="Daily at" /></label>
+        <label>Over the last (days) <input type="number" @bind="_s.DailyPeriodDays" /></label>
+    </div>
+
+    <div class="toolbar">
+        <button type="button" @onclick="Save">Save</button>
+        <button type="button" @onclick="Reset">Defaults</button>
+        @if (_message is not null)
+        {
+            <span class="@(_errors.Count > 0 ? "warn" : "muted") small">@_message</span>
+        }
+    </div>
+    @if (_errors.Count > 0)
+    {
+        <ul class="warnings">@foreach (var e in _errors) { <li>@e</li> }</ul>
+    }
+
+    <h3>Notes ("mark as expected")</h3>
+    @if (_notes.Count == 0)
+    {
+        <p class="muted small">No notes. On a report, "Mark as expected…" on a finding adds one; the finding is then listed under "Ignored, with your note".</p>
+    }
+    else
+    {
+        <table class="data">
+            <thead><tr><th>Finding</th><th>Note</th><th>Updated</th><th></th></tr></thead>
+            <tbody>
+                @foreach (var n in _notes)
+                {
+                    <tr>
+                        <td>@n.Title</td>
+                        <td>@n.Note</td>
+                        <td>@n.UpdatedUtc.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture) UTC</td>
+                        <td><button type="button" @onclick="() => RemoveAsync(n.Key)">Remove</button></td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    }
+</section>
+
+@code {
+    private HealthSettings _s = new();
+    private IReadOnlyList<string> _errors = [];
+    private string? _message;
+    private IReadOnlyList<ServerNote> _notes = [];
+
+    protected override async Task OnInitializedAsync()
+    {
+        _s = Options.CurrentValue.Health.Clone();
+        _notes = await Store.GetServerNotesAsync(CancellationToken.None);
+    }
+
+    private void Save()
+    {
+        try
+        {
+            _errors = Writer.Save(_s);
+            _message = _errors.Count > 0 ? "Not saved:" : "Saved. The next health check uses these settings.";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
+        {
+            _errors = [ex.Message];
+            _message = "Not saved:";
+        }
+    }
+
+    private void Reset()
+    {
+        _s = new HealthSettings();
+        _errors = [];
+        _message = "Defaults filled in; press Save to keep them.";
+    }
+
+    private async Task RemoveAsync(string key)
+    {
+        await Store.DeleteServerNoteAsync(key, CancellationToken.None);
+        _notes = await Store.GetServerNotesAsync(CancellationToken.None);
+    }
+}

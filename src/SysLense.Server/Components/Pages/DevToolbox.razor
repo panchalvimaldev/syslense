@@ -4,8 +4,15 @@
 @using SysLense.Server.Toolbox
 @inject ToolboxRunner Runner
 @inject NavigationManager Nav
+@inject DevToolboxGate Gate
 
 @* Developer page (SPEC §10, Phase T): runs one read-only check and shows its raw output. Deliberately not in the menu. *@
+
+@if (!Gate.Enabled)
+{
+    <section class="empty"><h2>Not found</h2></section>
+    return;
+}
 
 <PageTitle>Toolbox (developer) · SysLense</PageTitle>
 
@@ -56,6 +63,9 @@
                         break;
                     case CheckParameterKind.Source:
                         <label>Source <input @bind="_source" placeholder="list sources" /></label>
+                        break;
+                    case CheckParameterKind.Threshold:
+                        <label>Threshold <input type="number" step="any" @bind="_threshold" placeholder="default" /></label>
                         break;
                 }
             }
@@ -110,10 +120,12 @@
     [SupplyParameterFromQuery(Name = "table")] public string? Table { get; set; }
     [SupplyParameterFromQuery(Name = "by")] public string? By { get; set; }
     [SupplyParameterFromQuery(Name = "source")] public string? Source { get; set; }
+    [SupplyParameterFromQuery(Name = "threshold")] public double? Threshold { get; set; }
     [SupplyParameterFromQuery(Name = "run")] public bool Execute { get; set; }
 
     private string? _check, _from, _to, _metric, _site, _database, _table, _by, _source, _error, _json;
     private int? _top;
+    private double? _threshold;
     private CheckResult? _result;
     private long _elapsedMs;
 
@@ -121,10 +133,11 @@
 
     protected override async Task OnParametersSetAsync()
     {
-        (_check, _from, _to, _metric, _top, _site, _database, _table, _by, _source) = (Check, From, To, Metric, Top, Site, Database, Table, By, Source);
+        (_check, _from, _to, _metric, _top, _site, _database, _table, _by, _source, _threshold) =
+            (Check, From, To, Metric, Top, Site, Database, Table, By, Source, Threshold);
         _result = null;
         _error = null;
-        if (!Execute || Selected is null)
+        if (!Gate.Enabled || !Execute || Selected is null)
         {
             return;
         }
@@ -135,7 +148,7 @@
             return;
         }
 
-        var request = new CheckRequest(from, to, Empty(_metric), _top, Empty(_site), Empty(_database), Empty(_table), Empty(_by), Empty(_source));
+        var request = new CheckRequest(from, to, Empty(_metric), _top, Empty(_site), Empty(_database), Empty(_table), Empty(_by), Empty(_source), _threshold);
         var watch = Stopwatch.StartNew();
         _result = await Runner.RunAsync(_check!, request, CancellationToken.None);
         _elapsedMs = watch.ElapsedMilliseconds;
@@ -145,7 +158,8 @@
     private void Run() => Nav.NavigateTo(Nav.GetUriWithQueryParameters("/dev/toolbox", new Dictionary<string, object?>
     {
         ["check"] = _check, ["from"] = Empty(_from), ["to"] = Empty(_to), ["metric"] = Empty(_metric), ["top"] = _top, ["site"] = Empty(_site),
-        ["database"] = Empty(_database), ["table"] = Empty(_table), ["by"] = Empty(_by), ["source"] = Empty(_source), ["run"] = true,
+        ["database"] = Empty(_database), ["table"] = Empty(_table), ["by"] = Empty(_by), ["source"] = Empty(_source), ["threshold"] = _threshold,
+        ["run"] = true,
     }));
 
     private static RenderFragment Options(CheckParameter p) => __builder =>

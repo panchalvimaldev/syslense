@@ -76,6 +76,12 @@ public sealed class NoOutboundConnectionsTests : IAsyncDisposable
             (await client.GetAsync(new Uri(page, UriKind.Relative), _ct)).StatusCode.Should().Be(HttpStatusCode.OK, page);
         }
 
+        // SPEC §11.3: the health check, its export and the text for an AI assistant stay on this machine too.
+        var report = await _app.Services.GetRequiredService<SysLense.Server.HealthCheck.HealthCheckRunner>()
+            .RunAsync(DateTime.UtcNow.AddDays(-1), DateTime.UtcNow, "manual", _ct);
+        SysLense.Core.HealthCheck.AiSummary.Build(report).Should().NotBeEmpty();
+        (await client.GetAsync(new Uri($"/health-check/report/{report.Id}.html", UriKind.Relative), _ct)).StatusCode.Should().Be(HttpStatusCode.OK);
+
         audit.Connects.Should().Contain(c => NetworkAudit.IsLocalSocketAddress(c, NetworkAudit.LocalAddresses()),
             "the App's pull over loopback must be seen, or the audit is not recording anything");
         audit.OutboundAttempts().Should().BeEmpty("SysLense makes no outbound network connections (AGENTS.md, SPEC §11.3); made by:\n{0}",
@@ -129,7 +135,7 @@ public sealed class NoOutboundConnectionsTests : IAsyncDisposable
             CertificateThumbprint = thumbprint,
             ApiKeyProtected = new DpapiSecretProtector().ProtectString(Key),
         });
-        _app = ServerHost.Build([$"--SysLense:DataDirectory={dataDirectory}", "--SysLense:Agent:PullIntervalSeconds=10"],
+        _app = ServerHost.Build([$"--SysLense:DataDirectory={dataDirectory}", "--SysLense:Agent:PullIntervalSeconds=10", "--SysLense:Ui:Authentication=None"],
             b => b.WebHost.UseTestServer());
         await _app.StartAsync(_ct);
     }

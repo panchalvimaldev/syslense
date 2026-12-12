@@ -23,7 +23,7 @@ internal sealed partial class DuckDbStore : IAsyncDisposable, IDisposable
         "agent_state", "metrics", "process_samples", "agent_footprint", "disk_space", "host_snapshots", "raw_batches", "ingest_events",
         "iis_requests", "iis_clients", "iis_samples", "iis_sites",
         "sql_waits", "sql_requests", "sql_queries", "sql_job_runs", "sql_backups", "sql_errorlog", "sql_snapshots", "sql_commandlog",
-        "win_events", "applog_entries", "applog_minutes", "task_runs", "snapshots",
+        "win_events", "applog_entries", "applog_minutes", "task_runs", "snapshots", "health_reports", "server_notes",
     };
 
     private readonly string _path;
@@ -599,5 +599,5 @@ internal sealed partial class DuckDbStore : IAsyncDisposable, IDisposable
             win32_status INTEGER NOT NULL, time_taken_ms INTEGER, bytes_sent BIGINT, bytes_received BIGINT, client VARCHAR,
             user_name VARCHAR, user_agent VARCHAR, reasons VARCHAR NOT NULL);
         CREATE TABLE IF NOT EXISTS iis_sites (agent_id VARCHAR NOT NULL, ts_utc TIMESTAMP NOT NULL, payload VARCHAR NOT NULL);
-        """ + SqlSchema + LogsSchema;
+        """ + SqlSchema + LogsSchema + HealthSchema;
 }

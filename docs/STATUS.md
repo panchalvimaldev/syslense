@@ -72,6 +72,65 @@ All 20 checks of §5 exist (`SysLense.Server/Toolbox`, logic in `SysLense.Core/T
 Details: CHANGELOG "Phase T", D-092 to D-094. Tests: 738 in total (Core 225, Agent 370, Server 143), all
 passing; the Server toolbox tests run every check on an empty store and on synthetic data for every source.
 
+### 0.3 Before Phase H — checks requested after Phase T (2026-12-11)
+
+**Large-data performance (`ToolboxPerformanceTests`, trait `Category=Performance`).**
+
+- **Data:** 45 days of synthetic data in one DuckDB store (default `Storage:MemoryLimitMb` = 1024):
+  - 4,989,600 IIS request rows (77 a minute) and 1,296,000 client rows;
+  - 907,200 counter samples (14 counters every 60 s);
+  - hourly disk space.
+- **Load:** 15.2 s. Every check runs over the full 45 days and must finish in under 30 s.
+- **Machine:** the development machine (8 logical CPUs), Release build.
+
+| Check | Time | Limit |
+|---|---|---|
+| `iis_traffic` | 0.22 s | 30 s |
+| `iis_requests_window` | 0.28 s | 30 s |
+| `find_spikes` (cpu) | 0.14 s | 30 s |
+| `find_spikes` (network) | 0.32 s | 30 s |
+| `resource_summary` | 1.83 s | 30 s |
+| `iis_scanners` (new rule, below) | 1.03 s | 30 s |
+
+**Confirmation of the Phase M2 items.**
+
+| Item | Result | Evidence |
+|---|---|---|
+| Redaction test passes 20 runs in a row | **20 / 20 passed** (LocalDB present each time, so never skipped) | `PlanCache_AndStatementTexts_AreRedacted`, run 20 times one after another on 2026-12-11 |
+| Agent CPU and memory | **0.15% CPU average; 98 MB average and 112 MB peak working set** (targets < 1% and < 150 MB) | §0.1, measured 2026-12-11 over 20 minutes; the Agent code has not changed since |
+| Web UI localhost-only by default | **Yes.** `Ui:BindAddress` defaults to `127.0.0.1`. The App refuses to start on any other address unless `Ui:AllowRemote` = true. | `ConfigurationTests.Defaults_AreValid_AndKeep45Days` and `NonLoopbackBind_IsRefused_UnlessExplicitlyAllowed` |
+
+**Other changes.**
+- **`/dev/toolbox`:** now off by default. It is on only in the Development environment or with `Ui:DevToolbox` = true. A default Production setup returns 404 for it; the test `DevToolbox_Is404_InADefaultProductionSetup` checks this.
+- **Scanner rule (D-093):** a client counts as a scanner only with **≥ 50** not-found errors within **10 minutes** AND **≥ 80%** of its requests in that period being 404s. Both numbers and the window are configurable: `Toolbox:ScannerMinNotFound`, `Toolbox:ScannerMinNotFoundPct` and `Toolbox:ScannerWindowMinutes`.
+- **Separate commits for M2 and T:** not done. Both phases are already in the pushed commit `04ec4a9`. They touch the same files, and no M2-only state was saved, so a split would need a force-push of `main`.
+
+### 0.4 After Phase H — Health check (2026-12-12)
+
+SPEC §6 is built: 22 rules ([RULES.md](RULES.md)), the report with HTML export and Anonymise, Copy for AI,
+server notes, the optional daily run, the Overview card and the Windows sign-in. Decisions: D-095 to D-103.
+
+**Verified.**
+
+| What | Result |
+|---|---|
+| `dotnet build -c Release` / `dotnet test` | 0 warnings, 0 errors / **786 of 786 passed**, none skipped |
+| Reference scenario (SPEC §11.1, items 1–13) | Every item found |
+| Healthy server with one slow query (§11.2) | That finding and no other |
+| No outbound connections (§11.3) | Passes, now including a health check, AI text and export |
+| In a browser (scenario data) | Run, report, Copy for AI text, mark as expected, saving settings |
+| Windows sign-in (loopback, this machine) | 401 without credentials, 200 for the current account, 403 outside `Ui:AllowedGroups` |
+
+**Known limits.**
+- **Synthetic data only.** Report quality on a real server is for Phase R.
+- **Windows sign-in** was not tested over a network or in a domain. The copy button's clipboard step was not
+  tested either.
+- **Sizing near a boundary:** a burst average of about 71% instead of 70% gives "8 vCPU" instead of "6–8 vCPU".
+- **Not anonymised:** job names, custom log source names, URL paths, column names and file paths (D-103).
+- **Worst moments** can list up to three similar nights of the same kind.
+- **Reference scenario:** the report also shows two findings that §11.1 does not list, both correct: SQL Server
+  2016 out of support, and two heavy jobs that overlap.
+
 ### 0.1 Agent footprint (SPEC §4: < 1% CPU average, < 150 MB RAM)
 
 Measured 2026-12-11 on the development machine: 8 logical CPUs, 15.8 GB RAM, IIS (W3SVC) and SQL Server

@@ -1,6 +1,7 @@
 @page "/"
 @implements IDisposable
 @inject DashboardQueries Queries
+@inject SysLense.Server.Storage.DuckDbStore Store
 
 <PageTitle>Overview · SysLense</PageTitle>
 
@@ -135,8 +136,17 @@ else
                 <header class="card-head">
                     <h2>Latest health check</h2>
                 </header>
-                <p class="muted small">No health check has been run yet. <a href="health-check">Health check</a> runs every check and
-                    explains what it finds.</p>
+                @if (_latest is { } latest)
+                {
+                    <p><span class="report-state @latest.State">@SysLense.Core.HealthCheck.ReportHtml.StateText(latest.State)</span> @latest.Headline</p>
+                    <p class="muted small">Made @Units.Ago(latest.CreatedUtc, Queries.NowUtc) ·
+                        <a href="health-check/@Uri.EscapeDataString(latest.Id)">Open the report</a></p>
+                }
+                else
+                {
+                    <p class="muted small">No health check has been run yet. <a href="health-check">Health check</a> runs every check and
+                        explains what it finds.</p>
+                }
             </article>
     </div>
 
@@ -157,6 +167,7 @@ else
     private static readonly TimeSpan s_refresh = TimeSpan.FromSeconds(30);
     private AgentCard? _card;
     private TimelineModel? _charts;
+    private SysLense.Server.Storage.HealthReportInfo? _latest;
     private DateTime? _loadedUtc;
     private string? _error;
     private Timer? _timer;
@@ -177,6 +188,7 @@ else
         {
             _card = await Queries.GetOverviewAsync(CancellationToken.None);
             _charts = await Queries.GetLast24HoursAsync(CancellationToken.None);
+            _latest = (await Store.ListHealthReportsAsync(CancellationToken.None)).FirstOrDefault();
             _loadedUtc = Queries.NowUtc;
             _error = null;
         }

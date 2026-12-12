@@ -9,6 +9,8 @@ SysLense uses only components under MIT, Apache-2.0 or BSD licences. Versions ar
 |---|---|---|---|---|
 | Microsoft.Extensions.Hosting | 10.0.15 | MIT | Agent | https://github.com/dotnet/runtime |
 | Microsoft.Extensions.Hosting.WindowsServices | 10.0.15 | MIT | Agent, Server | https://github.com/dotnet/runtime |
+| Microsoft.AspNetCore.Authentication.Negotiate | 10.0.15 | MIT | Server (Windows sign-in to the web page) | https://github.com/dotnet/aspnetcore |
+| System.DirectoryServices.Protocols (via Negotiate) | 10.0.15 | MIT | Server | https://github.com/dotnet/runtime |
 | Microsoft.Data.Sqlite (+ .Core) | 10.0.15 | MIT | Agent | https://github.com/dotnet/efcore |
 | SQLitePCLRaw.bundle_e_sqlite3, .core, .provider.e_sqlite3, .lib.e_sqlite3 | 2.1.13 | Apache-2.0 | Agent (transitive) | https://github.com/ericsink/SQLitePCL.raw |
 | SQLite (native e_sqlite3, bundled by SQLitePCLRaw.lib.e_sqlite3) | 3.x | Public domain (see D-029) | Agent (transitive) | https://sqlite.org/copyright.html |

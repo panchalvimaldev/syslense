@@ -13,6 +13,7 @@
     <PackageReference Include="DuckDB.NET.Data.Full" />
     <PackageReference Include="System.Security.Cryptography.ProtectedData" />
     <PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" />
+    <PackageReference Include="Microsoft.AspNetCore.Authentication.Negotiate" />
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="SysLense.Server.Tests" />

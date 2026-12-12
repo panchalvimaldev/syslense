@@ -25,14 +25,28 @@ internal sealed class ServerOptionsValidator : IValidateOptions<ServerOptions>
         }
 
         Range("Ui:Port", o.Ui.Port, 1, 65535);
+        var windowsAuth = string.Equals(o.Ui.Authentication, UiAuthentication.Windows, StringComparison.OrdinalIgnoreCase);
+        if (!windowsAuth && !string.Equals(o.Ui.Authentication, UiAuthentication.None, StringComparison.OrdinalIgnoreCase))
+        {
+            errors.Add($"SysLense:Ui:Authentication must be {UiAuthentication.Windows} or {UiAuthentication.None} (was '{o.Ui.Authentication}').");
+        }
+
         if (!IPAddress.TryParse(o.Ui.BindAddress, out var bind))
         {
             errors.Add($"SysLense:Ui:BindAddress '{o.Ui.BindAddress}' is not an IP address.");
         }
         else if (!IPAddress.IsLoopback(bind) && !o.Ui.AllowRemote)
         {
-            errors.Add("SysLense:Ui:BindAddress must be a loopback address: the UI has no authentication yet. " +
-                       "Set SysLense:Ui:AllowRemote=true only behind your own access control.");
+            errors.Add("SysLense:Ui:BindAddress must be a loopback address unless SysLense:Ui:AllowRemote is true (LAN access).");
+        }
+        else if (!IPAddress.IsLoopback(bind) && !windowsAuth)
+        {
+            errors.Add("SysLense:Ui:Authentication must be Windows when the UI listens on a non-loopback address.");
+        }
+
+        if (o.Ui.AllowedGroups.Any(string.IsNullOrWhiteSpace))
+        {
+            errors.Add("SysLense:Ui:AllowedGroups must not contain empty entries.");
         }
 
         Range("Ingest:DefaultPullIntervalSeconds", o.Ingest.DefaultPullIntervalSeconds, 10, 86_400);
@@ -44,6 +58,13 @@ internal sealed class ServerOptionsValidator : IValidateOptions<ServerOptions>
         Range("Retention:MaxSizeMb", o.Retention.MaxSizeMb, 64, 1024 * 1024);
         Range("Storage:MemoryLimitMb", o.Storage.MemoryLimitMb, 128, 1024 * 1024);
         Range("Storage:Threads", o.Storage.Threads, 0, 256);
+        Range("Toolbox:ScannerMinNotFound", o.Toolbox.ScannerMinNotFound, 1, 1_000_000);
+        Range("Toolbox:ScannerMinNotFoundPct", o.Toolbox.ScannerMinNotFoundPct, 1, 100);
+        Range("Toolbox:ScannerWindowMinutes", o.Toolbox.ScannerWindowMinutes, 1, 1440);
+        Range("Toolbox:StormMinCalls", o.Toolbox.StormMinCalls, 10, 1_000_000);
+        Range("Toolbox:StormWindowMinutes", o.Toolbox.StormWindowMinutes, 1, 1440);
+        Range("Toolbox:TogetherMinMinutes", o.Toolbox.TogetherMinMinutes, 2, 100_000);
+        errors.AddRange(o.Health.Validate().Select(e => "SysLense:" + e));
 
         var a = o.Agent;
         if (!string.IsNullOrWhiteSpace(a.Url) && !AgentConfigRules.TryParseUrl(a.Url, out _, out var urlError))

@@ -283,6 +283,9 @@ internal sealed class SqlJobsCheck(ToolboxContext context) : SqlCheck(context)
                     Schedules = j.Schedules.Select(s => new { s.Name, s.Enabled, s.Description, s.NextRunUtc }).ToList(),
                 }).ToList(),
                 Runs = perJob, Failures = failed, SucceededWithErrorText = quietErrors,
+                // Each run of a minute or longer (most recent 500), so rules can see when jobs ran.
+                RunTimes = outcomes.Where(o => o.Seconds >= 60).OrderByDescending(o => o.Start).Take(500)
+                    .Select(o => new { o.Job, StartUtc = o.Start, EndUtc = o.Start.AddSeconds(o.Seconds), Minutes = Math.Round(o.Seconds / 60.0, 1), o.Status }).ToList(),
                 Overlaps = overlaps.Select(o => new { First = o.First.Name, FirstStartUtc = o.First.StartUtc, Second = o.Second.Name, SecondStartUtc = o.Second.StartUtc,
                     OverlapMinutes = Math.Round(o.Overlap.TotalMinutes, 1) }).ToList(),
             });
@@ -344,6 +347,9 @@ internal sealed class SqlBackupsCheck(ToolboxContext context) : SqlCheck(context
                         LastFullUtc = g.Where(b => b.Type == "Full" && !b.CopyOnly).Select(b => (DateTime?)b.FinishUtc).Max(),
                         LastDiffUtc = diffs.Select(b => (DateTime?)b.FinishUtc).LastOrDefault(),
                         LastLogUtc = g.Where(b => b.Type == "Log").Select(b => (DateTime?)b.FinishUtc).Max(),
+                        DifferentialAvgBytes = diffs.Count > 0 ? (long)diffs.Average(b => b.SizeBytes) : (long?)null,
+                        Fulls = g.Where(b => b.Type == "Full" && !b.CopyOnly).OrderByDescending(b => b.StartUtc).Take(CheckLimits.MaxTop)
+                            .Select(b => new { b.StartUtc, b.FinishUtc, b.SizeBytes }).ToList(),
                         DifferentialTrend = diffs.Count < 2 ? null : new
                         {
                             FirstBytes = diffs[0].SizeBytes, LastBytes = diffs[^1].SizeBytes, Count = diffs.Count,
@@ -389,8 +395,27 @@ internal sealed class SqlIndexUsageCheck(ToolboxContext context) : SqlCheck(cont
             }
 
             since = dbs.Max(d => d.SqlStartUtc);
+            var byDb = all.ToDictionary(d => d.Database, StringComparer.OrdinalIgnoreCase);
             var differences = IndexComparison.Compare(all).Where(d => TableMatches(request.Table, d.Schema, d.Table))
-                .Where(d => request.Database is null || d.PresentIn.Concat(d.MissingIn).Any(x => Matches(request.Database, x))).Take(top).ToList();
+                .Where(d => request.Database is null || d.PresentIn.Concat(d.MissingIn).Any(x => Matches(request.Database, x))).Take(top)
+                .Select(d => new
+                {
+                    d.Schema, d.Table, d.KeyColumns, d.IncludedColumns, d.Names, d.PresentIn, d.MissingIn, d.Reads,
+                    // How the index is used where it exists, and how the table is read where it does not (per day since SQL Server started).
+                    Present = d.PresentIn.Select(db => byDb[db]).SelectMany(db => db.Indexes
+                        .Where(i => i.IndexId > 1 && string.Equals(i.Schema, d.Schema, StringComparison.OrdinalIgnoreCase)
+                            && string.Equals(i.Table, d.Table, StringComparison.OrdinalIgnoreCase) && i.Name is not null && d.Names.Contains(i.Name, StringComparer.OrdinalIgnoreCase))
+                        .Select(i => new
+                        {
+                            db.Database, i.Name, i.UserSeeks, i.UserScans, i.UserLookups, i.UserUpdates,
+                            ReadsPerDay = PerDay(i.UserSeeks + i.UserScans + i.UserLookups, db), LooksTemporary = IndexNames.LooksTemporary(i.Name),
+                        })).ToList(),
+                    Missing = d.MissingIn.Select(db => byDb[db]).Select(db => db.Indexes
+                        .Where(i => i.IndexId <= 1 && string.Equals(i.Schema, d.Schema, StringComparison.OrdinalIgnoreCase)
+                            && string.Equals(i.Table, d.Table, StringComparison.OrdinalIgnoreCase))
+                        .Select(i => new { db.Database, IsHeap = i.IndexId == 0, i.Rows, SizeMb = Math.Round(i.SizeKb / 1024.0, 1), i.UserScans, ScansPerDay = PerDay(i.UserScans, db) })
+                        .FirstOrDefault()).OfType<object>().ToList(),
+                }).ToList();
             list.Add(new
             {
                 Instance = instance,
@@ -427,6 +452,10 @@ internal sealed class SqlIndexUsageCheck(ToolboxContext context) : SqlCheck(cont
 
         return Ok(string.Create(CultureInfo.InvariantCulture, $"{Units.Count(indexes)} index(es) and heap(s) reviewed."), new { Instances = list }, notes);
     }
+
+    /// <summary>A usage counter per day since SQL Server started (counts reset at start), at least one day.</summary>
+    private static double PerDay(long count, SqlIndexesPayload db) =>
+        Math.Round(count / Math.Max(1, (db.TimestampUtc - db.SqlStartUtc).TotalDays), 1);
 
     private static bool TableMatches(string? filter, string schema, string table) =>
         string.IsNullOrWhiteSpace(filter) || Matches(filter, table) || Matches(filter, schema + "." + table);
@@ -490,7 +519,18 @@ internal sealed class SqlIndexMaintenanceCheck(ToolboxContext context) : SqlChec
                     GROUP BY 1, 2 ORDER BY 4 DESC NULLS LAST;
                     """, r => new { CommandType = r.GetString(0), Operation = r.GetString(1) is { Length: > 0 } o ? o : null, Count = r.GetInt64(2),
                         Seconds = r.Double(3) is { } s ? Math.Round(s) : (double?)null }, ct, p).ConfigureAwait(false);
-                list.Add(new { Instance = instance, Source = "CommandLog", Databases = perDb, Operations = operations, Slowest = slowest });
+                var commandRows = await Context.Store.ReadAsync("""
+                    SELECT COALESCE(database, source_db), command_type, COALESCE(operation, ''), start_utc, COALESCE(end_utc, start_utc), fragmentation_pct, page_count,
+                           COALESCE(schema_name, '') || '.' || COALESCE(object_name, '') || '.' || COALESCE(index_name, '')
+                    FROM sql_commandlog WHERE agent_id = $id AND instance = $inst AND start_utc >= $from AND start_utc < $to
+                    ORDER BY start_utc LIMIT 50000;
+                    """, r => new MaintenanceCommand(r.GetString(0), r.GetString(1), r.GetString(2), r.Utc(3), r.Utc(4), r.Double(5), r.Long(6), r.GetString(7)), ct, p)
+                    .ConfigureAwait(false);
+                list.Add(new
+                {
+                    Instance = instance, Source = "CommandLog", Databases = perDb, Operations = operations, Slowest = slowest,
+                    Profile = MaintenanceCommand.Profile(commandRows), Sessions = MaintenanceCommand.Sessions(commandRows),
+                });
                 continue;
             }
 
@@ -515,6 +555,9 @@ internal sealed class SqlIndexMaintenanceCheck(ToolboxContext context) : SqlChec
                     g.Key.Job, g.Key.Step, Runs = g.Count(), Failures = g.Count(j => j.Status != "Succeeded"), AvgMinutes = Math.Round(g.Average(j => j.Seconds) / 60.0, 1),
                     MaxMinutes = Math.Round(g.Max(j => j.Seconds) / 60.0, 1), LastStartUtc = g.Max(j => j.Start),
                 }).OrderByDescending(s => s.MaxMinutes).Take(top).ToList(),
+                // Each run of a matching job: its steps merged (no per-database detail without CommandLog).
+                Sessions = MaintenanceCommand.Sessions(jobRuns.Select(j => new MaintenanceCommand(null, "JOB_STEP", j.Job, j.Start, j.Start.AddSeconds(j.Seconds), null, null, j.Step))
+                    .OrderBy(c => c.StartUtc).ToList()),
             });
         }
 
@@ -535,6 +578,95 @@ internal sealed class SqlIndexMaintenanceCheck(ToolboxContext context) : SqlChec
             new { Window = range, Instances = list }, notes);
     }
 }
+
+/// <summary>One maintenance command (a CommandLog row) or job step run, for sessions and the profile.</summary>
+/// <param name="Database">The database; null for job steps.</param>
+/// <param name="Operation">REBUILD or REORGANIZE for ALTER_INDEX; the job's name for job steps.</param>
+/// <param name="Target">schema.table.index (or the step name).</param>
+internal sealed record MaintenanceCommand(string? Database, string CommandType, string Operation, DateTime StartUtc, DateTime EndUtc, double? FragmentationPct,
+    long? PageCount, string Target)
+{
+    /// <summary>An index of 1 GB or more (8 KB pages).</summary>
+    public const long BigIndexPages = 131_072;
+
+    /// <summary>A new session starts after this much quiet time.</summary>
+    private static readonly TimeSpan s_gap = TimeSpan.FromMinutes(60);
+
+    private bool IsRebuild => CommandType == "ALTER_INDEX" && Operation.Contains("REBUILD", StringComparison.OrdinalIgnoreCase);
+
+    private bool IsReorganize => CommandType == "ALTER_INDEX" && Operation.Contains("REORGANIZE", StringComparison.OrdinalIgnoreCase);
+
+    private double Seconds => Math.Max(0, (EndUtc - StartUtc).TotalSeconds);
+
+    /// <summary>
+    /// Runs of maintenance per database (or per job): commands less than an hour apart form one session. The most
+    /// recent 200 sessions.
+    /// </summary>
+    public static IReadOnlyList<MaintenanceSession> Sessions(IReadOnlyList<MaintenanceCommand> commands)
+    {
+        var sessions = new List<MaintenanceSession>();
+        foreach (var group in commands.GroupBy(c => c.Database ?? c.Operation, StringComparer.OrdinalIgnoreCase))
+        {
+            var run = new List<MaintenanceCommand>();
+            foreach (var c in group.OrderBy(c => c.StartUtc))
+            {
+                if (run.Count > 0 && c.StartUtc - run.Max(x => x.EndUtc) > s_gap)
+                {
+                    sessions.Add(Session(run));
+                    run = [];
+                }
+
+                run.Add(c);
+            }
+
+            if (run.Count > 0)
+            {
+                sessions.Add(Session(run));
+            }
+        }
+
+        return [.. sessions.OrderByDescending(s => s.StartUtc).Take(200)];
+    }
+
+    /// <summary>What maintenance did: rebuilds of barely fragmented indexes, and long reorganizes of big indexes.</summary>
+    public static object Profile(IReadOnlyList<MaintenanceCommand> commands)
+    {
+        var rebuilds = commands.Where(c => c.IsRebuild).ToList();
+        var reorganizes = commands.Where(c => c.IsReorganize).ToList();
+        var big = reorganizes.Where(c => c.PageCount >= BigIndexPages).ToList();
+        var nights = commands.Where(c => c.CommandType == "ALTER_INDEX").Select(c => c.StartUtc.Date).Distinct().Count();
+        return new
+        {
+            Nights = nights,
+            Rebuilds = rebuilds.Count,
+            RebuildsBelow30Pct = rebuilds.Count(c => c.FragmentationPct < 30),
+            RebuildsBelow5Pct = rebuilds.Count(c => c.FragmentationPct < 5),
+            RebuildMinutes = Math.Round(rebuilds.Sum(c => c.Seconds) / 60, 1),
+            IndexesRebuilt = rebuilds.Select(c => c.Target).Distinct(StringComparer.OrdinalIgnoreCase).Count(),
+            Reorganizes = reorganizes.Count,
+            ReorganizeMinutes = Math.Round(reorganizes.Sum(c => c.Seconds) / 60, 1),
+            BigReorganizes = big.Count,
+            BigReorganizeMinutes = Math.Round(big.Sum(c => c.Seconds) / 60, 1),
+            BigReorganizeAvgFragmentationPct = big.Count > 0 && big.Any(c => c.FragmentationPct is not null)
+                ? Math.Round(big.Where(c => c.FragmentationPct is not null).Average(c => c.FragmentationPct!.Value), 1) : (double?)null,
+            BigReorganizeAvgSizeMb = big.Count > 0 ? Math.Round(big.Average(c => c.PageCount!.Value) * 8 / 1024.0) : (double?)null,
+        };
+    }
+
+    private static MaintenanceSession Session(List<MaintenanceCommand> run) => new(
+        run[0].Database,
+        run[0].Database is null ? run[0].Operation : null,
+        run[0].StartUtc,
+        run.Max(c => c.EndUtc),
+        Math.Round((run.Max(c => c.EndUtc) - run[0].StartUtc).TotalMinutes, 1),
+        run.Count,
+        run.Count(c => c.IsRebuild),
+        run.Count(c => c.IsReorganize));
+}
+
+/// <summary>One night's maintenance of a database (CommandLog), or one run of a maintenance job (job history).</summary>
+internal sealed record MaintenanceSession(string? Database, string? Job, DateTime StartUtc, DateTime EndUtc, double Minutes, int Commands, int Rebuilds,
+    int Reorganizes);
 
 /// <summary><c>sql_heaps(db?)</c>: tables without a clustered index, their size and forwarded records.</summary>
 internal sealed class SqlHeapsCheck(ToolboxContext context) : SqlCheck(context)
@@ -640,7 +772,7 @@ internal sealed class SqlConfigCheck(ToolboxContext context) : SqlCheck(context)
                 QueryStoreAdvice = QueryStoreAdvice.ForInstance(c),
                 Databases = c.Databases.Select(d => new
                 {
-                    d.Name, d.State, d.RecoveryModel, d.CompatibilityLevel, d.QueryStoreState, d.PageVerify, d.IsAutoShrinkOn, d.IsAutoCloseOn, d.IsReadOnly,
+                    d.Name, d.IsSystem, d.State, d.RecoveryModel, d.CompatibilityLevel, d.QueryStoreState, d.PageVerify, d.IsAutoShrinkOn, d.IsAutoCloseOn, d.IsReadOnly,
                     Files = d.Files.Select(f => new { f.LogicalName, f.Type, f.SizeMb, f.MaxSizeMb, f.GrowthMb, f.GrowthPercent }).ToList(),
                 }).ToList(),
             });

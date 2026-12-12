@@ -1,3 +1,5 @@
+using SysLense.Core.HealthCheck;
+
 namespace SysLense.Server.Configuration;
 
 /// <summary>Server configuration (section <c>SysLense</c> of appsettings.json and &lt;data&gt;\server.json).</summary>
@@ -18,11 +20,26 @@ internal sealed class ServerOptions
     public RetentionOptions Retention { get; set; } = new();
 
     public StorageOptions Storage { get; set; } = new();
+
+    public ToolboxOptions Toolbox { get; set; } = new();
+
+    /// <summary>Health check: business hours, rule thresholds and the optional daily run (SPEC §6). Editable in Settings.</summary>
+    public HealthSettings Health { get; set; } = new();
+}
+
+/// <summary>Values of <see cref="UiOptions.Authentication"/>.</summary>
+internal static class UiAuthentication
+{
+    public const string Windows = "Windows";
+    public const string None = "None";
+
+    /// <summary>The local Administrators group (S-1-5-32-544): who may use the UI when no group is configured.</summary>
+    public const string AdministratorsSid = "S-1-5-32-544";
 }
 
 internal sealed class UiOptions
 {
-    /// <summary>Bind address of the web UI. Loopback unless <see cref="AllowRemote"/> (no UI authentication yet).</summary>
+    /// <summary>Bind address of the web UI. Loopback unless <see cref="AllowRemote"/>.</summary>
     public string BindAddress { get; set; } = "127.0.0.1";
 
     public int Port { get; set; } = 7443;
@@ -30,8 +47,23 @@ internal sealed class UiOptions
     /// <summary>Optional certificate in LocalMachine\My or CurrentUser\My; otherwise a self-signed one is generated.</summary>
     public string? CertificateThumbprint { get; set; }
 
-    /// <summary>Allow a non-loopback bind address. Refused until UI authentication exists (see DECISIONS D-034).</summary>
+    /// <summary>Allow a non-loopback bind address (LAN access, SPEC §8). Needs <see cref="Authentication"/> = Windows.</summary>
     public bool AllowRemote { get; set; }
+
+    /// <summary>
+    /// "Windows" (default): every page needs a Windows sign-in (Negotiate) by a member of <see cref="AllowedGroups"/>.
+    /// "None": no sign-in; only allowed on a loopback address.
+    /// </summary>
+    public string Authentication { get; set; } = UiAuthentication.Windows;
+
+    /// <summary>
+    /// Who may open the UI: Windows groups or users, as SIDs or names (DOMAIN\Name). Empty means the local
+    /// Administrators group. Members count even when User Account Control filters the group out of their token.
+    /// </summary>
+    public string[] AllowedGroups { get; set; } = [];
+
+    /// <summary>Serve the developer page /dev/toolbox. Off by default; always on in the Development environment.</summary>
+    public bool DevToolbox { get; set; }
 }
 
 /// <summary>
@@ -111,4 +143,26 @@ internal sealed class AgentConfig
     public int? PullIntervalSeconds { get; set; }
 
     public bool Enabled { get; set; } = true;
+}
+
+/// <summary>Toolbox check settings (SPEC §5; DECISIONS D-093).</summary>
+internal sealed class ToolboxOptions
+{
+    /// <summary>iis_scanners: a client is a scanner with at least this many 404s within <see cref="ScannerWindowMinutes"/>,</summary>
+    public int ScannerMinNotFound { get; set; } = 50;
+
+    /// <summary>and at least this percentage of its requests in that period answered 404.</summary>
+    public int ScannerMinNotFoundPct { get; set; } = 80;
+
+    /// <summary>Length of the sliding period for the scanner rule.</summary>
+    public int ScannerWindowMinutes { get; set; } = 10;
+
+    /// <summary>iis_requests_window: a request storm is one client calling one URL at least this many times within <see cref="StormWindowMinutes"/>.</summary>
+    public int StormMinCalls { get; set; } = 300;
+
+    /// <summary>Length of the sliding period for request storms.</summary>
+    public int StormWindowMinutes { get; set; } = 10;
+
+    /// <summary>iis_requests_window: two URLs count as "called together" only when both were called in at least this many minutes.</summary>
+    public int TogetherMinMinutes { get; set; } = 30;
 }

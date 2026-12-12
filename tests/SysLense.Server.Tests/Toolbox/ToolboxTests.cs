@@ -36,7 +36,7 @@ public sealed class ToolboxTests : IDisposable
         }
     }
 
-    private async Task<ToolboxRunner> RunnerAsync(IReadOnlyList<BatchItem> items)
+    private async Task<ToolboxRunner> RunnerAsync(IReadOnlyList<BatchItem> items, Action<SysLense.Server.Configuration.ServerOptions>? configure = null)
     {
         var dir = new TempDirectory();
         var store = Store(dir);
@@ -47,7 +47,8 @@ public sealed class ToolboxTests : IDisposable
             await store.IngestPageAsync(LocalAgent.Id, Page([.. items.Select((item, i) => item with { Cursor = i + 1 })]), T, _ct);
         }
 
-        var services = new ServiceCollection().AddSingleton(store).AddSingleton<TimeProvider>(Clock(T)).AddToolbox().BuildServiceProvider();
+        var services = new ServiceCollection().AddSingleton(store).AddSingleton<TimeProvider>(Clock(T))
+            .AddSingleton<Microsoft.Extensions.Options.IOptionsMonitor<SysLense.Server.Configuration.ServerOptions>>(Options(configure)).AddToolbox().BuildServiceProvider();
         _cleanup.Add(services);
         return services.GetRequiredService<ToolboxRunner>();
     }
@@ -130,6 +131,9 @@ public sealed class ToolboxTests : IDisposable
             clients.Add(new(1, "203.0.113.9", m, 30, 30, 30, 0, 60, 2, 3000, 25,
                 [new("/backup.zip", 10), new("/.env", 10), new("/wp-admin/", 10)], "scanner/1.0"));
             clients.Add(new(1, "198.51.100.20", m, 70, 0, 0, 0, 5600, 300, 700_000, 3, [new("/api/orders/{id}", 60)], "Mozilla/5.0"));
+            // Many 404s, but mostly answered: not a scanner. And only 404s, but too few: not a scanner.
+            clients.Add(new(1, "198.51.100.30", m, 60, 12, 12, 0, 1000, 50, 100_000, 10, [new("/old-page", 12)], "Mozilla/5.0"));
+            clients.Add(new(1, "192.0.2.50", m, 4, 4, 4, 0, 10, 3, 400, 4, [new("/.git/config", 4)], "probe/2"));
         }
 
         yield return Item(0, BatchKinds.IisRequests, new IisRequestsPayload(rows), ContractsJsonContext.Default.IisRequestsPayload);
@@ -372,7 +376,30 @@ public sealed class ToolboxTests : IDisposable
         client.GetProperty("client").GetString().Should().Be("203.0.113.9");
         client.GetProperty("notFound").GetInt64().Should().Be(3600);
         client.GetProperty("probing").EnumerateArray().Select(e => e.GetString()).Should().BeEquivalentTo(ScannerPaths.Backup, ScannerPaths.Hidden, ScannerPaths.Admin);
+        var worst = client.GetProperty("worstPeriod");
+        worst.GetProperty("notFound").GetInt64().Should().Be(300, "30 a minute over the 10-minute period");
+        (worst.GetProperty("toUtc").GetDateTime() - worst.GetProperty("fromUtc").GetDateTime()).Should().Be(TimeSpan.FromMinutes(10));
         Json(r).GetProperty("probing").EnumerateArray().Select(e => e.GetProperty("kind").GetString()).Should().Contain([ScannerPaths.Backup, ScannerPaths.Hidden]);
+        r.Summary.Should().Contain("50+ 404s within 10 minutes, 80%+");
+    }
+
+    [Theory]
+    [InlineData(30, 80, 10, new[] { "203.0.113.9", "192.0.2.50" })] // 40 404s in 10 minutes now counts.
+    [InlineData(50, 15, 10, new[] { "203.0.113.9", "198.51.100.30" })] // 20% 404s now counts.
+    [InlineData(50, 80, 1, new string[0])] // 30 in one minute is not 50.
+    [InlineData(400, 80, 15, new[] { "203.0.113.9" })] // 450 in 15 minutes.
+    public async Task IisScanners_TheRuleIsConfigurable(int minNotFound, int minPct, int minutes, string[] expected)
+    {
+        var runner = await RunnerAsync(FullData(), o =>
+        {
+            o.Toolbox.ScannerMinNotFound = minNotFound;
+            o.Toolbox.ScannerMinNotFoundPct = minPct;
+            o.Toolbox.ScannerWindowMinutes = minutes;
+        });
+
+        var r = await RunAsync(runner, "iis_scanners");
+
+        Json(r).GetProperty("clients").EnumerateArray().Select(c => c.GetProperty("client").GetString()).Should().BeEquivalentTo(expected);
     }
 
     [Fact]

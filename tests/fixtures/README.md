@@ -1,7 +1,7 @@
 # Test fixtures
 
-Shared, **anonymised** sample data used by unit tests. The SPEC §15 acceptance scenarios will live in
-`reference-scenario/` (Phase 7). Everything here is copied to
+Shared, **anonymised** sample data used by unit tests. The SPEC §11 acceptance scenario is
+described in `reference-scenario/` and generated in code. Everything here is copied to
 `<test output>/fixtures/` for every test project (see `tests/Directory.Build.props`).
 
 | Folder        | Contents                                                              | Used from |

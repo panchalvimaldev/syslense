@@ -20,6 +20,9 @@ public class ServerOptionsValidatorTests
         o.Retention.MaxSizeMb.Should().Be(2048, "SPEC §4: the store is size-capped as well");
         o.Agent.Enabled.Should().BeTrue();
         o.Agent.Url.Should().BeNull("the App finds the Agent on this server by itself");
+        o.Ui.BindAddress.Should().Be("127.0.0.1", "the web UI is localhost-only by default");
+        o.Ui.AllowRemote.Should().BeFalse();
+        o.Ui.DevToolbox.Should().BeFalse("the developer page is off by default");
     }
 
     [Fact]

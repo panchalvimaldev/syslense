@@ -66,10 +66,7 @@
         Change <code>SysLense:Retention:Days</code> and <code>SysLense:Retention:MaxSizeMb</code> in the App's settings file.</p>
 </section>
 
-<section class="panel" id="health">
-    <h2>Business hours, thresholds and notes</h2>
-    <p class="muted small">These settings come with the health check.</p>
-</section>
+<HealthSettingsEditor />
 
 @code {
     private IReadOnlyList<AppLogSourceOptions> _sources = [];

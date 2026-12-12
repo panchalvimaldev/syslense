@@ -124,14 +124,27 @@ internal sealed partial class DuckDbStore
             return rows;
         }
 
-        // Merge each client's per-minute top URLs (JSON) across the window.
-        var names = rows.Select((c, i) => ($"c{i.ToString(CultureInfo.InvariantCulture)}", (object?)c.Client)).ToList();
-        var urls = rows.ToDictionary(c => c.Client, _ => new Dictionary<string, int>(StringComparer.Ordinal), StringComparer.Ordinal);
-        await using (var cmd = Command(conn, $"""
-            SELECT client, top_urls FROM iis_clients
-            WHERE agent_id = $id AND minute_utc >= $from AND minute_utc < $to AND client IN ({string.Join(", ", names.Select(n => "$" + n.Item1))});
-            """, [("id", agentId), ("from", range.FromUtc), ("to", range.ToUtc), .. names]))
+        var urls = await GetIisClientTopUrlsAsync(agentId, range, [.. rows.Select(c => c.Client)], 5, cancellationToken).ConfigureAwait(false);
+        return rows.Select(c => c with { TopUrls = urls[c.Client] }).ToList();
+    }
+
+    /// <summary>
+    /// For each client, the URLs it called most over the window: its per-minute top URLs (JSON) merged. Counts are
+    /// lower bounds (top 5 per minute only).
+    /// </summary>
+    public async Task<IReadOnlyDictionary<string, IReadOnlyList<IisUrlCount>>> GetIisClientTopUrlsAsync(string agentId, TimeRange range,
+        IReadOnlyList<string> clients, int perClient, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(clients);
+        var urls = clients.Distinct(StringComparer.Ordinal).ToDictionary(c => c, _ => new Dictionary<string, int>(StringComparer.Ordinal), StringComparer.Ordinal);
+        if (urls.Count > 0)
         {
+            var names = urls.Keys.Select((c, i) => ($"c{i.ToString(CultureInfo.InvariantCulture)}", (object?)c)).ToList();
+            await using var conn = await OpenAsync(cancellationToken).ConfigureAwait(false);
+            await using var cmd = Command(conn, $"""
+                SELECT client, top_urls FROM iis_clients
+                WHERE agent_id = $id AND minute_utc >= $from AND minute_utc < $to AND client IN ({string.Join(", ", names.Select(n => "$" + n.Item1))});
+                """, [("id", agentId), ("from", range.FromUtc), ("to", range.ToUtc), .. names]);
             await using var r = await cmd.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
             while (await r.ReadAsync(cancellationToken).ConfigureAwait(false))
             {
@@ -143,11 +156,9 @@ internal sealed partial class DuckDbStore
             }
         }
 
-        return rows.Select(c => c with
-        {
-            TopUrls = urls[c.Client].OrderByDescending(kv => kv.Value).ThenBy(kv => kv.Key, StringComparer.Ordinal).Take(5)
-                .Select(kv => new IisUrlCount(kv.Key, kv.Value)).ToList(),
-        }).ToList();
+        return urls.ToDictionary(kv => kv.Key, kv => (IReadOnlyList<IisUrlCount>)kv.Value
+            .OrderByDescending(x => x.Value).ThenBy(x => x.Key, StringComparer.Ordinal).Take(perClient)
+            .Select(x => new IisUrlCount(x.Key, x.Value)).ToList(), StringComparer.Ordinal);
     }
 
     /// <summary>Raw request samples: the slowest, or the most recent 5xx.</summary>

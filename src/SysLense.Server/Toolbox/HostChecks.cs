@@ -175,9 +175,10 @@ internal sealed class ResourceSummaryCheck(ToolboxContext context) : StoreCheck(
         double inBytes = netIn.Sum(p => p.Avg * 60), outBytes = netOut.Sum(p => p.Avg * 60);
         var netMinutes = Math.Max(netIn.Count, netOut.Count);
         var web = (await Context.Store.ReadAsync("""
-            SELECT SUM(count)::BIGINT, SUM(bytes_sent)::BIGINT, SUM(bytes_received)::BIGINT, COUNT(DISTINCT minute_utc)::BIGINT FROM iis_requests
+            SELECT SUM(count)::BIGINT, SUM(bytes_sent)::BIGINT, SUM(bytes_received)::BIGINT, COUNT(DISTINCT minute_utc)::BIGINT,
+                   SUM(CASE WHEN bytes_sent IS NULL THEN count ELSE 0 END)::BIGINT FROM iis_requests
             WHERE agent_id = $id AND url IS NULL AND minute_utc >= $from AND minute_utc < $to;
-            """, r => (Requests: r.Long(0) ?? 0, Sent: r.Long(1), Received: r.Long(2), Minutes: r.Long(3) ?? 0), ct,
+            """, r => (Requests: r.Long(0) ?? 0, Sent: r.Long(1), Received: r.Long(2), Minutes: r.Long(3) ?? 0, WithoutBytes: r.Long(4) ?? 0), ct,
             ("id", Context.AgentId), ("from", range.FromUtc), ("to", range.ToUtc)).ConfigureAwait(false))[0];
         if (web.Requests > 0 && web.Sent is null)
         {
@@ -193,6 +194,9 @@ internal sealed class ResourceSummaryCheck(ToolboxContext context) : StoreCheck(
             WebSentBytes = web.Sent,
             WebReceivedBytes = web.Received,
             WebSentPerMonthBytes = web.Sent is { } s && web.Minutes > 0 ? (long)(s * MinutesPerMonth / web.Minutes) : (long?)null,
+            // Sent + received, scaled to 30 days like the network figure (the minutes with network data), so the two compare.
+            WebPerMonthBytes = web.Sent is { } ws && netMinutes > 0 ? (long)((ws + (web.Received ?? 0)) * MinutesPerMonth / netMinutes) : (long?)null,
+            WebRequestsWithoutBytes = web.WithoutBytes,
         };
 
         var sql = new List<object>();
@@ -270,6 +274,8 @@ internal sealed class FindSpikesCheck(ToolboxContext context) : StoreCheck(conte
     [
         CheckParameters.Window,
         new("metric", CheckParameterKind.Metric, true, "What to look at.", s_metrics),
+        new("threshold", CheckParameterKind.Threshold, false,
+            "Periods are runs of minutes at or above this value, in the metric's unit (default: CPU 80 %, memory 90 % used, disk latency 20 ms, network its 95th percentile). For page life: the smallest drop in % (default 50)."),
         CheckParameters.Top,
     ];
 
@@ -287,6 +293,7 @@ internal sealed class FindSpikesCheck(ToolboxContext context) : StoreCheck(conte
 
         if (metric == "ple")
         {
+            var minDrop = Math.Clamp(request.Threshold ?? 50, 1, 100);
             var drops = new List<object>();
             foreach (var instance in await Context.SqlInstancesAsync(ct).ConfigureAwait(false))
             {
@@ -294,13 +301,13 @@ internal sealed class FindSpikesCheck(ToolboxContext context) : StoreCheck(conte
                 if (series.Count > 0)
                 {
                     drops.Add(new { Instance = instance, Lowest = SpikeFinder.WorstMinutes(series.Select(m => m with { Value = -m.Value }), 1)
-                        .Select(m => new { m.MinuteUtc, Seconds = -m.Value }).FirstOrDefault(), Drops = SpikeFinder.Drops(series, 50, top) });
+                        .Select(m => new { m.MinuteUtc, Seconds = -m.Value }).FirstOrDefault(), Drops = SpikeFinder.Drops(series, minDrop, top) });
                 }
             }
 
             return drops.Count == 0
                 ? Unavailable($"No SQL Server page life data {Describe(range)}.")
-                : Ok(string.Create(CultureInfo.InvariantCulture, $"Page life drops of 50% or more {Describe(range)}, per instance."), new { Window = range, Instances = drops },
+                : Ok(string.Create(CultureInfo.InvariantCulture, $"Page life drops of {minDrop:0.#}% or more {Describe(range)}, per instance."), new { Window = range, MinDropPct = minDrop, Instances = drops },
                     notes);
         }
 
@@ -310,7 +317,7 @@ internal sealed class FindSpikesCheck(ToolboxContext context) : StoreCheck(conte
             return Unavailable($"No {label} data {Describe(range)}.");
         }
 
-        threshold ??= StatSummary.Of(values.Select(v => v.Value))!.P95;
+        threshold = request.Threshold ?? threshold ?? StatSummary.Of(values.Select(v => v.Value))!.P95;
         var worst = SpikeFinder.WorstMinutes(values, top);
         var periods = SpikeFinder.WorstPeriods(values, threshold.Value, top);
         var summary = string.Create(CultureInfo.InvariantCulture,

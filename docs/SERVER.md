@@ -48,7 +48,7 @@ buffer and collector health, or why it cannot connect (exit code 1).
 
 ## What you see
 
-Three pages (SPEC §7, D-089). The UI listens on 127.0.0.1 only unless you allow otherwise (see Configuration).
+Three pages (SPEC §7, D-089), after a Windows sign-in (see Security). The UI listens on 127.0.0.1 only unless you allow otherwise (see Configuration).
 
 - **Overview** (refreshes every 30 s):
   - **State:** Online (pulled within 2.5 intervals), Stale (within 10), Offline, Unreachable (the last pull failed,
@@ -61,12 +61,23 @@ Three pages (SPEC §7, D-089). The UI listens on 127.0.0.1 only unless you allow
     - unexpected shutdowns in the last 7 days and error events in the last 24 h;
     - scheduled tasks whose last run failed, and log sources that cannot be read.
   - **Host details,** the fullest volume, and recent ingest events (gaps, agent resets, unreadable batches).
-  - **Latest health check:** a placeholder until the health check exists (Phase H).
+  - **Latest health check:** its overall state, when it ran and its top actions, with a link to the report.
   - **Last 24 hours** as charts: CPU, memory, SQL Server memory (total vs target), SQL page life expectancy, disk
     latency and IIS requests/s. Charts without data (no IIS, no SQL Server) are left out.
     - Each line is the average per bucket; the shaded band is the min–max range; a break in the line means no data.
     - Hover to read the values at a point in time. Times are in the agent's own time zone.
-- **Health check:** not available yet. It will run every check and produce the report (Phase H).
+- **Health check:** runs every check and the fixed rules ([RULES.md](RULES.md)), and shows the report.
+  - **Run** it for the last 24 hours, 7 days, 14 days or a custom period (45 days at most). One run at a time.
+  - **Report:** summary with the top 3 actions, resource usage with charts, worst moments and what was running,
+    findings with scripts, the server size needed, notes and coverage. The last 50 reports are kept.
+  - **Export** one self-contained HTML file (it prints to PDF). With **Anonymise**, server, instance, site,
+    database, table, index and user names and IP addresses become labels such as `database-2`.
+  - **Copy for AI** shows a redacted plain-text summary in a box for you to read and copy. SysLense sends it
+    nowhere.
+  - **Not anonymised, in either text:** job names, custom log source names, URL paths, column names and file
+    paths. Read the text before you share it.
+  - **Expected — ignore:** mark a finding as expected, with a note. It is hidden from the next report on and
+    listed under "Notes".
 - **Settings:**
   - **Custom log sources** (SPEC §5.5): the configured sources, each with **Remove**, and the log source editor:
     1. Paste sample lines (up to 2,000 lines / 512 KB; they are never stored or sent anywhere). **Detect** ranks
@@ -85,7 +96,9 @@ Three pages (SPEC §7, D-089). The UI listens on 127.0.0.1 only unless you allow
   - **SQL Server:** how to add an instance and test the connection (`syslense-agent sql-setup`, `sql-add`,
     `sql-test`).
   - **Data kept:** `Retention:Days` and `Retention:MaxSizeMb`.
-  - Business hours, thresholds and notes come with the health check.
+  - **Health check:** business hours, rule thresholds and the optional daily run (off by default). **Save** writes
+    them to `<data>\server.json`; the next run uses them.
+  - **Server notes:** the findings marked as expected; edit or remove them here.
 
 The data behind the former Timeline, Requests, SQL Server and Events & logs pages is still collected and stored;
 the Toolbox checks and the health check present it.
@@ -97,9 +110,11 @@ The 20 read-only checks of SPEC §5 (`server_overview`, `resource_summary`, `fin
 `sql_jobs`, `sql_backups`, `sql_index_usage`, `sql_index_maintenance`, `sql_heaps`, `sql_config`,
 `windows_events`, `scheduled_tasks`, `custom_log`, `end_of_support`) read the App's store only. Each returns a
 short summary, structured data and notes, or "not available" with the reason (for example no IIS, or SQL Server
-not set up). The health check (Phase H) runs them all.
+not set up). The health check runs them all.
 
-`/dev/toolbox` runs one check and shows its summary, notes and JSON output. It is not in the menu. Parameters:
+`/dev/toolbox` runs one check and shows its summary, notes and JSON output. It is not in the menu, and it exists
+only in the Development environment or when `SysLense:Ui:DevToolbox` is `true` (default `false`; otherwise it
+answers 404). Parameters:
 - window: `from` / `to` in UTC (`yyyy-MM-dd HH:mm`). The default is the last 24 hours; the longest is 45 days.
 - `top`: 10 rows per list by default, 100 at most.
 - per check: `metric`, `by`, `site`, `database`, `table`, `source`.
@@ -121,6 +136,8 @@ Settings are read from these sources, each overriding the ones before it:
 | `Ui:BindAddress` / `Ui:Port` | `127.0.0.1` / `7443` | A non-loopback address is refused unless `Ui:AllowRemote=true`. |
 | `Ui:AllowRemote` | `false` | Use only behind your own access control. Also add the host name to `AllowedHosts`. |
 | `Ui:CertificateThumbprint` | – | A certificate with a private key in LocalMachine\My or CurrentUser\My. Otherwise a self-signed one is used. |
+| `Ui:Authentication` | `Windows` | `Windows`: every page needs a Windows sign-in. `None`: no sign-in; refused on a non-loopback address. |
+| `Ui:AllowedGroups` | – (local Administrators) | Windows groups or users who may open the UI, as `DOMAIN\Name` or SID. |
 | `Agent:Enabled` | `true` | Set to `false` to stop importing; collected data is kept. |
 | `Agent:ConfigFile` | `%ProgramData%\SysLense\agent.json` | Where the Agent's settings are read from. |
 | `Agent:Url` / `Agent:CertificateThumbprint` / `Agent:ApiKeyProtected` | from `agent.json` | Overrides; rarely needed. The URL must use https. |
@@ -130,6 +147,13 @@ Settings are read from these sources, each overriding the ones before it:
 | `Retention:Days` | `45` | Everything older is deleted (SPEC §4). Applied every `Retention:IntervalHours` (6). |
 | `Retention:MaxSizeMb` | `2048` | Size cap of the database (64–1048576). While the data uses more, the oldest whole days are deleted; the most recent day is always kept (D-088). |
 | `Storage:MemoryLimitMb` / `Storage:Threads` | `1024` / `0` (DuckDB default) | |
+| `Ui:DevToolbox` | `false` | Serve the developer page `/dev/toolbox` (always on in Development). Read at start. |
+| `Toolbox:ScannerMinNotFound` / `Toolbox:ScannerMinNotFoundPct` / `Toolbox:ScannerWindowMinutes` | `50` / `80` / `10` | `iis_scanners`: a client is a scanner when, within that many minutes, it got at least that many 404s and at least that percentage of its requests were 404s (D-093). |
+| `Toolbox:StormMinCalls` / `Toolbox:StormWindowMinutes` | `300` / `10` | `iis_requests_window`: a request storm is one client calling one URL at least that many times within that many minutes. |
+| `Toolbox:TogetherMinMinutes` | `30` | `iis_requests_window`: two URLs count as called together when they share at least that many minutes. |
+| `Health:BusinessDays` / `Health:BusinessStart` / `Health:BusinessEnd` | `Mon-Fri` / `08:00` / `18:00` | Business hours, in the server's local time. |
+| `Health:DailyRun` / `Health:DailyAt` / `Health:DailyPeriodDays` | `false` / `06:00` / `1` | The optional daily health check and how many days it looks back. |
+| `Health:` (rule thresholds) | see [RULES.md](RULES.md) | Editable on the Settings page. |
 
 Restart the server after changing UI or storage settings. Agent and ingest settings apply while it runs.
 
@@ -137,8 +161,8 @@ Restart the server after changing UI or storage settings. Agent and ingest setti
 
 | File | Content |
 |---|---|
-| `syslense.duckdb` | Per-minute metrics (including SQL Server counters); Windows events, application log entries and per-minute counts, scheduled task runs, and the latest task list and log source status. SQL waits, request samples, top queries, job runs, backups and error log entries; SQL snapshots (status, memory, configuration, jobs, indexes, fragmentation) kept as JSON. Also IIS request and client aggregates, IIS samples and sites snapshots, top processes, disk space, host snapshots, agent state and health, ingest events, and raw batches of kinds this version does not understand (kept for reprocessing). Everything is kept for `Retention:Days`, within `Retention:MaxSizeMb`. |
-| `server.json` | Optional: your own settings (see above). The App does not write it. |
+| `syslense.duckdb` | Per-minute metrics (including SQL Server counters); Windows events, application log entries and per-minute counts, scheduled task runs, and the latest task list and log source status. SQL waits, request samples, top queries, job runs, backups and error log entries; SQL snapshots (status, memory, configuration, jobs, indexes, fragmentation) kept as JSON. Also IIS request and client aggregates, IIS samples and sites snapshots, top processes, disk space, host snapshots, agent state and health, ingest events, and raw batches of kinds this version does not understand (kept for reprocessing). All of this is kept for `Retention:Days`, within `Retention:MaxSizeMb`. The last 50 health check reports and the server notes are kept regardless of age. |
+| `server.json` | Optional: your own settings (see above). The App writes only its `Health` section, when you save on the Settings page. |
 | `ui-certificate.pfx.dpapi` | The self-signed UI certificate, DPAPI-protected. Delete it to generate a new one. |
 
 Only one server process can use the database at a time. The CLI never opens it, so `syslense-server status` works while
@@ -155,7 +179,10 @@ the App runs.
 - **Outbound:** HTTPS to the Agent on 127.0.0.1 only. Its certificate is pinned by thumbprint, and the proxy is
   disabled. No telemetry, update checks or CDNs; every UI asset is served locally.
 - **UI:**
-  - Loopback-only by default, because there is no user authentication yet (DECISIONS D-034).
+  - Loopback-only by default.
+  - Every page and the report export need a Windows sign-in (Negotiate: Kerberos or NTLM) by a member of
+    `Ui:AllowedGroups`; by default the local Administrators group, also from a browser that is not elevated.
+    Only `/healthz` answers without a sign-in.
   - `AllowedHosts` is restricted to `localhost`, `127.0.0.1` and `[::1]`.
   - A strict Content-Security-Policy (`default-src 'self'`), `X-Frame-Options: DENY`, `nosniff`, `no-referrer`,
     and HSTS.

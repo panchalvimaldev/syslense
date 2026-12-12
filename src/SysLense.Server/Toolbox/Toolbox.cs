@@ -198,3 +198,9 @@ internal static class ToolboxJson
 
     public static string Serialize(CheckResult result) => JsonSerializer.Serialize(result, Options);
 }
+
+/// <summary>Whether the developer page /dev/toolbox is served: in Development, or when <c>Ui:DevToolbox</c> is on (off by default).</summary>
+internal sealed record DevToolboxGate(bool Enabled)
+{
+    public const string Path = "/dev/toolbox";
+}

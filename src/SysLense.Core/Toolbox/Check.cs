@@ -19,6 +19,8 @@ public enum CheckParameterKind
     OrderBy,
     /// <summary><see cref="CheckRequest.Source"/>: a custom log source name.</summary>
     Source,
+    /// <summary><see cref="CheckRequest.Threshold"/>: a number in the unit of the chosen metric.</summary>
+    Threshold,
 }
 
 /// <summary>A parameter a check accepts.</summary>
@@ -26,7 +28,8 @@ public sealed record CheckParameter(string Name, CheckParameterKind Kind, bool R
 
 /// <summary>
 /// The parameters of one check run. Each check reads only the ones it declares; times are UTC. Missing times mean
-/// the last 24 hours; a missing <see cref="Top"/> means <see cref="CheckLimits.DefaultTop"/>.
+/// the last 24 hours; a missing <see cref="Top"/> means <see cref="CheckLimits.DefaultTop"/>; a missing
+/// <see cref="Threshold"/> means the check's own default.
 /// </summary>
 public sealed record CheckRequest(
     DateTime? FromUtc = null,
@@ -37,7 +40,8 @@ public sealed record CheckRequest(
     string? Database = null,
     string? Table = null,
     string? By = null,
-    string? Source = null);
+    string? Source = null,
+    double? Threshold = null);
 
 /// <summary>Output caps shared by all checks (SPEC §5: output capped, top N).</summary>
 public static class CheckLimits
