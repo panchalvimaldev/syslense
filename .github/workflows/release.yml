@@ -1,0 +1,48 @@
+name: Release
+
+# Push a tag such as v0.1.0. The result is a draft release: check it, then publish it by hand.
+on:
+  push:
+    tags: ["v[0-9]*"]
+
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      - name: Build
+        run: dotnet build SysLense.sln -c Release
+
+      - name: Test
+        run: dotnet test --solution SysLense.sln -c Release --no-build
+
+      - name: Package
+        run: ./packaging/package.ps1 -Version $env:GITHUB_REF_NAME.Substring(1)
+
+      - name: Install, update and uninstall
+        run: ./packaging/test-install.ps1 -Zip (Get-Item artifacts/*.zip).FullName
+
+      - name: Sign (build attestation)
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: artifacts/*.zip
+
+      - name: Draft the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create $env:GITHUB_REF_NAME (Get-Item artifacts/*.zip, artifacts/*.sha256).FullName --draft --verify-tag --title "SysLense $env:GITHUB_REF_NAME" --notes "See CHANGELOG.md."

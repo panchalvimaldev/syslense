@@ -5,6 +5,26 @@ versions follow SemVer once releases start.
 
 ## [Unreleased]
 
+### Phase R — Installer and release (2026-12-12, in progress)
+
+#### Added
+- **Release zip** with both programs, self-contained: no .NET installation is needed (`packaging/package.ps1`).
+- **`syslense install`, `status` and `uninstall`.** Install also updates, and keeps data, settings and port. Uninstall
+  removes the services, program, certificate, event sources and data (`--keep-data` keeps the data).
+- **The App is now a Windows service** set up by the installer.
+- **Install test** on a throwaway machine in CI: install, update, uninstall, nothing left (SPEC §11.3).
+- **Release workflow:** a version tag builds, tests and signs the zip (build attestation) and drafts a GitHub release.
+- `LICENSE` (Apache-2.0), `SECURITY.md`, `CONTRIBUTING.md`, a new README with screenshots,
+  `docs/REAL-WORLD-TEST.md` and `packaging/measure.ps1` for the 7-day test.
+
+#### Fixed
+- **`syslense-agent install` kept resetting a changed port** to 7444 when run again. It now keeps the port.
+- `syslense-agent install` waits for the old service to stop before it starts the new one.
+- **CI** had failed since Phase 2: a test relied on the Query Store default of SQL Server 2017 and earlier.
+
+#### Removed
+- The Agent's single-file publish profile, replaced by the release zip.
+
 ### Phase H — Health check (2026-12-12)
 
 Run all checks, apply fixed rules, and get a report with fixes and sizing (SPEC §6). Details: D-095 to D-103;

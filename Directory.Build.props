@@ -19,6 +19,6 @@
     <Product>SysLense</Product>
     <Company>SysLense</Company>
     <Copyright>Copyright © SysLense contributors</Copyright>
-    <Version>0.0.1</Version>
+    <Version>0.1.0</Version>
   </PropertyGroup>
 </Project>

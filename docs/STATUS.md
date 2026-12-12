@@ -131,6 +131,19 @@ server notes, the optional daily run, the Overview card and the Windows sign-in.
 - **Reference scenario:** the report also shows two findings that §11.1 does not list, both correct: SQL Server
   2016 out of support, and two heavy jobs that overlap.
 
+### 0.5 Phase R — Installer and release (2026-12-12, in progress)
+
+| Part of SPEC §9–§11 | State |
+|---|---|
+| Release zip, `syslense install` / `status` / `uninstall` | Built. File handling and the launcher tested here; the packaged App ran and served a report |
+| Real install, update and uninstall (§11.3) | **Not run yet.** `packaging/test-install.ps1` runs in CI on a throwaway Windows Server |
+| `dotnet build` / `dotnet test` | 0 warnings / 803 of 803 passed on the development machine |
+| CI on GitHub | Red since Phase 2 because of one test's setup (Query Store capture mode); fixed, to be confirmed by the next run |
+| Release workflow (attestation, draft release) | Written, not run yet |
+| README, LICENSE, SECURITY, CONTRIBUTING | Done |
+| 7 days on two real servers | **To do.** Steps and targets: [REAL-WORLD-TEST.md](REAL-WORLD-TEST.md) |
+| First GitHub release | To do, after the real-world test |
+
 ### 0.1 Agent footprint (SPEC §4: < 1% CPU average, < 150 MB RAM)
 
 Measured 2026-12-11 on the development machine: 8 logical CPUs, 15.8 GB RAM, IIS (W3SVC) and SQL Server

@@ -1,6 +1,6 @@
 using System.Globalization;
 using System.Security.Cryptography.X509Certificates;
-using System.ServiceProcess;
+using System.Text.Json.Nodes;
 using Microsoft.Extensions.Configuration;
 using SysLense.Agent.Api;
 using SysLense.Agent.Configuration;
@@ -30,6 +30,8 @@ internal static class AgentCli
                 "run" => await AgentHost.RunAsync(cmd.PassThrough).ConfigureAwait(false),
                 "install" => Install(cmd, Console.Out),
                 "uninstall" => Uninstall(cmd, Console.Out),
+                "install-all" => RequireElevation(Console.Out) ? ProductSetup.Install(cmd, Console.Out) : 5,
+                "uninstall-all" => RequireElevation(Console.Out) ? ProductSetup.Uninstall(cmd, Console.In, Console.Out) : 5,
                 "status" => Status(Console.Out),
                 "api-key" => RotateApiKey(Console.Out),
                 "sql-setup" => SqlCli.Setup(cmd, Console.Out),
@@ -81,16 +83,37 @@ internal static class AgentCli
             return 5;
         }
 
-        var root = AgentConfigFile.Load(AgentPaths.MachineConfigFile);
-        var port = Contracts.LocalAgentLink.DefaultPort;
-        if (cmd.Get("port") is { } portText
-            && (!int.TryParse(portText, NumberStyles.None, CultureInfo.InvariantCulture, out port) || port is < 1 or > 65535))
+        if (!TryGetPort(cmd, AgentConfigFile.Load(AgentPaths.MachineConfigFile), output, out var port))
         {
-            output.WriteLine("--port must be between 1 and 65535.");
             return 2;
         }
 
-        var exe = Environment.ProcessPath ?? throw new InvalidOperationException("Cannot determine the executable path.");
+        InstallAgent(Environment.ProcessPath ?? throw new InvalidOperationException("Cannot determine the executable path."),
+            port, cmd.Has("new-api-key"), output);
+        output.WriteLine();
+        output.WriteLine("The SysLense App on this server connects to the agent automatically.");
+        return 0;
+    }
+
+    /// <summary>The API port: <c>--port</c>, else the configured one (so an update keeps it), else the default.</summary>
+    internal static bool TryGetPort(ParsedCommand cmd, JsonObject config, TextWriter output, out int port)
+    {
+        port = config[AgentOptions.SectionName]?["Api"]?["Port"] is JsonValue v && v.TryGetValue<int>(out var configured)
+            ? configured
+            : Contracts.LocalAgentLink.DefaultPort;
+        if (cmd.Get("port") is { } text && !int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out port) || port is < 1 or > 65535)
+        {
+            output.WriteLine("--port must be between 1 and 65535.");
+            return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>Data folder, certificate, API key, configuration and service of the Agent at <paramref name="exe"/>. Safe to repeat.</summary>
+    internal static void InstallAgent(string exe, int port, bool newApiKey, TextWriter output)
+    {
+        var root = AgentConfigFile.Load(AgentPaths.MachineConfigFile);
         output.WriteLine($"Installing {AgentInfo.DisplayName} from {exe}");
 
         DataDirectorySecurity.EnsureSecured(AgentPaths.MachineDirectory);
@@ -108,7 +131,7 @@ internal static class AgentCli
             output.WriteLine($"  Certificate:   reusing {thumbprint}");
         }
 
-        if (cmd.Has("new-api-key") || string.IsNullOrEmpty(AgentConfigFile.GetString(root, "Api", "ApiKeySha256"))
+        if (newApiKey || string.IsNullOrEmpty(AgentConfigFile.GetString(root, "Api", "ApiKeySha256"))
             || string.IsNullOrEmpty(AgentConfigFile.GetString(root, "Api", Contracts.LocalAgentLink.ProtectedKeySetting)))
         {
             SetNewKey(root);
@@ -122,26 +145,10 @@ internal static class AgentCli
         AgentConfigFile.Save(AgentPaths.MachineConfigFile, root);
         output.WriteLine($"  Config:        {AgentPaths.MachineConfigFile}");
 
-        if (ServiceExists())
-        {
-            RunTolerant(SystemCommands.StopService(), output);
-            RunChecked(SystemCommands.ReconfigureService(exe), output);
-        }
-        else
-        {
-            RunChecked(SystemCommands.CreateService(exe), output);
-        }
-
-        RunChecked(SystemCommands.DescribeService(), output);
-        RunChecked(SystemCommands.ServiceSidUnrestricted(), output);
-        RunChecked(SystemCommands.ServiceRecovery(), output);
-        RunChecked(SystemCommands.StartService(), output);
+        WindowsServices.InstallAndStart(ServiceDefinition.Agent, exe, ownSid: true);
         output.WriteLine($"  Service:       {AgentInfo.ServiceName} started (LocalSystem, delayed auto-start)");
         output.WriteLine($"  API:           https://127.0.0.1:{port}{Contracts.ContractVersion.ApiPrefix} (this server only)");
         output.WriteLine($"  SQL Server:    the agent connects as {SqlSetupScript.ServiceLogin}; create that login with 'syslense-agent sql-setup'");
-        output.WriteLine();
-        output.WriteLine("The SysLense App on this server connects to the agent automatically.");
-        return 0;
     }
 
     /// <summary>Stores a new API key: its hash for the Agent, and a DPAPI-protected copy for the App (SPEC §2).</summary>
@@ -159,22 +166,14 @@ internal static class AgentCli
             return 5;
         }
 
-        if (ServiceExists())
+        if (WindowsServices.Remove(ServiceDefinition.Agent))
         {
-            RunTolerant(SystemCommands.StopService(), output);
-            WaitForStopped(TimeSpan.FromSeconds(30));
-            RunChecked(SystemCommands.DeleteService(), output);
             output.WriteLine($"Service {AgentInfo.ServiceName} removed.");
         }
 
         if (cmd.Has("purge"))
         {
-            var root = AgentConfigFile.Load(AgentPaths.MachineConfigFile);
-            if (AgentConfigFile.GetString(root, "Api", "CertificateThumbprint") is { } thumb && AgentCertificate.RemoveFromMachineStore(thumb))
-            {
-                output.WriteLine($"Certificate {thumb} removed.");
-            }
-
+            RemoveCertificate(output);
             if (Directory.Exists(AgentPaths.MachineDirectory))
             {
                 Directory.Delete(AgentPaths.MachineDirectory, recursive: true);
@@ -187,6 +186,16 @@ internal static class AgentCli
         }
 
         return 0;
+    }
+
+    /// <summary>Removes the Agent's certificate, named in its configuration, from the machine store.</summary>
+    internal static void RemoveCertificate(TextWriter output)
+    {
+        var root = AgentConfigFile.Load(AgentPaths.MachineConfigFile);
+        if (AgentConfigFile.GetString(root, "Api", "CertificateThumbprint") is { } thumb && AgentCertificate.RemoveFromMachineStore(thumb))
+        {
+            output.WriteLine($"Certificate {thumb} removed.");
+        }
     }
 
     private static int RotateApiKey(TextWriter output)
@@ -207,7 +216,8 @@ internal static class AgentCli
     private static int Status(TextWriter output)
     {
         output.WriteLine($"{AgentInfo.DisplayName} {WindowsHostInfoSource.AgentVersion}");
-        output.WriteLine($"  Service:       {ServiceState()}");
+        output.WriteLine($"  Service:       {ServiceState(ServiceDefinition.Agent)}");
+        output.WriteLine($"  App service:   {ServiceState(ServiceDefinition.App)}");
         output.WriteLine($"  Config file:   {AgentPaths.MachineConfigFile}{(File.Exists(AgentPaths.MachineConfigFile) ? string.Empty : " (not found or not readable)")}");
 
         var config = new ConfigurationBuilder()
@@ -267,49 +277,5 @@ internal static class AgentCli
         return ok;
     }
 
-    private static bool ServiceExists() => ServiceState() != "not installed";
-
-    private static string ServiceState()
-    {
-        try
-        {
-            using var sc = new ServiceController(AgentInfo.ServiceName);
-            return sc.Status.ToString();
-        }
-        catch (InvalidOperationException)
-        {
-            return "not installed";
-        }
-    }
-
-    private static void WaitForStopped(TimeSpan timeout)
-    {
-        try
-        {
-            using var sc = new ServiceController(AgentInfo.ServiceName);
-            sc.WaitForStatus(ServiceControllerStatus.Stopped, timeout);
-        }
-        catch (Exception ex) when (ex is InvalidOperationException or System.ServiceProcess.TimeoutException)
-        {
-            // Not installed or slow to stop; sc delete marks it for deletion anyway.
-        }
-    }
-
-    private static void RunChecked(SystemCommand command, TextWriter output)
-    {
-        var (code, text) = ProcessRunner.Run(command);
-        if (code != 0)
-        {
-            throw new InvalidOperationException($"'{command}' exited with {code}: {text}");
-        }
-
-        _ = output;
-    }
-
-    private static void RunTolerant(SystemCommand command, TextWriter output)
-    {
-        var (code, _) = ProcessRunner.Run(command);
-        _ = code;
-        _ = output;
-    }
+    private static string ServiceState(ServiceDefinition service) => WindowsServices.State(service)?.ToString() ?? "not installed";
 }

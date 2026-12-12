@@ -1,33 +1,30 @@
 # SysLense Server (the App)
 
 The App imports data from the SysLense Agent **on the same server** (SPEC §2), stores it in DuckDB, and serves the
-web page. Its only outbound connection is to that Agent on 127.0.0.1 (and, from Phase 9, to the optional AI
-endpoint you configure). The project and executable keep the name `SysLense.Server` / `syslense-server` for now.
+web page. It connects only to that Agent, on 127.0.0.1. The project and executable are named `SysLense.Server` /
+`syslense-server`.
 
 ## Run
+
+`syslense install` (see the [README](../README.md)) installs the App as the Windows service `SysLenseServer`:
+LocalSystem, delayed auto-start, restart on failure. To run it in a console instead:
 
 ```powershell
 syslense-server            # or: syslense-server run
 ```
 
-Then open **https://127.0.0.1:7443/**.
+Then open **https://127.0.0.1:7443/** and sign in with a Windows account that may open it (see [Security](#security)).
 
 - **Certificate.** On first start the server creates a self-signed certificate for `localhost`, so the browser
   warns until you trust it or configure your own (see [Configuration](#configuration)).
-- **Loopback only.** The UI listens on loopback only, because it has no login yet (see
-  [Security](#security)).
-- **Windows service.** The executable can also run as a Windows service named `SysLenseServer`. There is no
-  installer yet (DECISIONS D-039). To register the service manually from an elevated prompt:
-
-  ```powershell
-  sc.exe create SysLenseServer binPath= "C:\Program Files\SysLense\syslense-server.exe" start= delayed-auto
-  sc.exe start SysLenseServer
-  ```
+- **Loopback only.** The UI listens on 127.0.0.1 unless you allow otherwise.
+- **Updates.** `syslense install` replaces the program folder, including `appsettings.json`. Put your own settings in
+  `<data>\server.json`.
 
 ## Connecting to the Agent
 
-There is nothing to register. Install the Agent on the server (`syslense-agent install`, see [AGENT.md](AGENT.md)),
-then run the App on the same server. The App reads `%ProgramData%\SysLense\agent.json` (readable by Administrators
+There is nothing to register. `syslense install` installs both (the Agent alone: `syslense-agent install`, see
+[AGENT.md](AGENT.md)). The App reads `%ProgramData%\SysLense\agent.json` (readable by Administrators
 and SYSTEM only), which gives it:
 - the URL, `https://127.0.0.1:<Api:Port>`;
 - the Agent's certificate thumbprint, which it pins;

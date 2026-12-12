@@ -50,3 +50,21 @@ jobs:
           name: test-results
           path: TestResults/**/*.trx
           if-no-files-found: ignore
+
+  # Installs the real package on the throwaway runner, updates it, uninstalls it and checks nothing is left (SPEC §11.3).
+  install-test:
+    runs-on: windows-latest
+    needs: build-test
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      - name: Package
+        run: ./packaging/package.ps1 -Version 0.0.0-ci
+
+      - name: Install, update and uninstall
+        run: ./packaging/test-install.ps1 -Zip (Get-Item artifacts/*.zip).FullName

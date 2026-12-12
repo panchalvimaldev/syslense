@@ -8,5 +8,5 @@ internal static class AgentInfo
     public const string DisplayName = "SysLense Agent";
 
     public const string Description =
-        "Collects read-only performance and log data for SysLense and serves it to the SysLense server over HTTPS (LAN only).";
+        "Collects read-only performance and log data for SysLense and serves it to the SysLense App on this server (127.0.0.1 only).";
 }

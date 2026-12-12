@@ -832,3 +832,24 @@ report on; stored reports do not change.
 - "Copy for AI" also removes SQL literals and URL query strings.
 - Not replaced: job names, custom log source names, URL paths, column names and file paths. SPEC §6.3 does not
   list them, and the advice needs them. The UI asks the user to read the text first.
+
+**D-104 — One zip and `syslense install`, no MSI.** Phase R; replaces D-028 and D-039.
+- SPEC §9 allows either. A zip needs no extra tool and no extra licence. `syslense.cmd` is a thin launcher; the work
+  is in the Agent's executable (`install-all`, `uninstall-all`), which already had the service and certificate code.
+- Both programs are published self-contained in their own folder, not as single files: a single file unpacks its
+  native libraries to a temporary folder at run time, which LocalSystem services should not do and uninstall
+  would miss. The runtime version is pinned in `package.ps1` (10.0.16, for GHSA-jhxf-6qff-p2jg).
+- Install copies the files to `%ProgramFiles%\SysLense`, so that only administrators can replace what LocalSystem runs.
+
+**D-105 — Uninstall deletes the data, after a question.** Phase R. SPEC §9 says it removes data. It asks for "yes"
+first; `--yes` skips the question and `--keep-data` keeps the data. From a `DataDirectory` the user chose, only
+SysLense's own files are deleted. It cannot drop the SQL Server login (SysLense never writes to SQL Server), so it
+prints the statement.
+
+**D-106 — Signed releases through GitHub build attestations.** Phase R. SPEC §9 asks for signed releases. An
+attestation is free and proves which commit and workflow built the zip. The executables have no Windows
+code-signing certificate, because that costs money and needs a legal identity; Windows may therefore warn about an
+unknown publisher.
+
+**D-107 — The installer is tested in CI only.** Phase R. `packaging/test-install.ps1` changes the machine, so it
+refuses to run outside GitHub Actions without `-ThrowawayMachine`.

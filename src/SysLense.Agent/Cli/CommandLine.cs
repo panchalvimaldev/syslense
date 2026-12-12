@@ -21,6 +21,8 @@ internal static class CommandLine
         ["run"] = new(new HashSet<string>(), new HashSet<string>()),
         ["install"] = new(new HashSet<string> { "port" }, new HashSet<string> { "new-api-key" }),
         ["uninstall"] = new(new HashSet<string>(), new HashSet<string> { "purge" }),
+        ["install-all"] = new(new HashSet<string> { "port" }, new HashSet<string> { "new-api-key" }),
+        ["uninstall-all"] = new(new HashSet<string>(), new HashSet<string> { "keep-data", "yes" }),
         ["status"] = new(new HashSet<string>(), new HashSet<string>()),
         ["api-key"] = new(new HashSet<string>(), new HashSet<string>()),
         ["sql-setup"] = new(new HashSet<string> { "login" }, new HashSet<string> { "sql-login" }),
@@ -47,6 +49,12 @@ internal static class CommandLine
           syslense-agent api-key                  Replace the API key (the App picks up the new one). Requires elevation.
           syslense-agent uninstall [--purge]      Remove the service; --purge also deletes the certificate and
                                                   %ProgramData%\SysLense. Requires elevation.
+          syslense-agent install-all [--port <n>] [--new-api-key]
+                                                  Install or update the Agent and the App from the release zip.
+                                                  Use 'syslense install'. Requires elevation.
+          syslense-agent uninstall-all [--keep-data] [--yes]
+                                                  Remove both, with their data unless --keep-data.
+                                                  Use 'syslense uninstall'. Requires elevation.
           syslense-agent sql-setup [--login <name>] [--sql-login]
                                                   Print the T-SQL that creates the read-only monitoring login
                                                   (default NT SERVICE\SysLenseAgent). Review and run it yourself.

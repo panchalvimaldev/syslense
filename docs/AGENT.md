@@ -6,7 +6,9 @@ never writes to monitored systems.
 
 ## Install
 
-From an elevated prompt, with the exe in a stable folder (e.g. `C:\Program Files\SysLense\Agent\`):
+`syslense install` from the release zip installs the Agent and the App (see the [README](../README.md)). To install or
+repair only the Agent, run this from an elevated prompt, with the program in a stable folder that only administrators
+can write to:
 
 ```powershell
 syslense-agent install [--port 7444] [--new-api-key]
@@ -24,8 +26,8 @@ This command:
    `NT SERVICE\SysLenseAgent` rather than to the machine account.
 5. Starts the service. The API listens on 127.0.0.1 only, so no firewall rule is needed.
 
-Running it again is safe. It reuses the existing certificate and key (unless you pass `--new-api-key`) and updates
-the service path and port. The App finds the Agent by itself; there is nothing to register.
+Running it again is safe. It reuses the existing certificate, port and key (unless you pass `--port` or
+`--new-api-key`) and updates the service path. The App finds the Agent by itself; there is nothing to register.
 
 Other commands:
 
@@ -34,6 +36,7 @@ Other commands:
 | `syslense-agent status` | Show the service state, config and buffer statistics (elevation is needed to read the buffer) |
 | `syslense-agent api-key` | Replace the API key (the App on this server picks up the new one by itself). The running service needs no restart |
 | `syslense-agent uninstall [--purge]` | Remove the service; `--purge` also deletes the certificate and data |
+| `syslense-agent install-all`, `uninstall-all` | What `syslense install` and `syslense uninstall` run: both services, the program folder, and on uninstall the data |
 | `syslense-agent run` | Run in the console (this is also how the service starts it) |
 | `syslense-agent sql-setup [--login <name>] [--sql-login]` | Print the T-SQL that creates the read-only monitoring login. SysLense never runs it |
 | `syslense-agent sql-add --name <n> --server <addr> [...]` | Monitor a SQL Server instance (see [SQL Server collector](#sql-server-collector)). Needs elevation |
@@ -426,5 +429,5 @@ pipe), or any instance named in the `SYSLENSE_TEST_SQL` environment variable. Th
 `SysLenseTest_<id>`, read it and drop it. Nothing else on the instance is changed. They skip when no instance is
 available.
 
-Publish a single self-contained exe with:
-`dotnet publish src/SysLense.Agent -c Release -p:PublishProfile=win-x64` (output: `artifacts/agent/win-x64/`).
+Build the release zip (both programs, self-contained) with `packaging/package.ps1 -Version 0.1.0` (output:
+`artifacts/`).

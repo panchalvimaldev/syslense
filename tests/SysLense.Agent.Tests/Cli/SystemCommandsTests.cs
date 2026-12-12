@@ -9,7 +9,7 @@ public class SystemCommandsTests
     [Fact]
     public void CreateService_QuotesTheBinaryPath_AndRunsTheRunCommand()
     {
-        var c = SystemCommands.CreateService(Exe);
+        var c = SystemCommands.CreateService(ServiceDefinition.Agent, Exe);
 
         c.FileName.Should().Be("sc.exe");
         c.Arguments.Should().Equal("create", "SysLenseAgent", "binPath=", $"\"{Exe}\" run", "start=", "delayed-auto",

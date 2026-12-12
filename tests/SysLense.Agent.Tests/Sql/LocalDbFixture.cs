@@ -34,10 +34,11 @@ public sealed class LocalDbFixture : IAsyncLifetime
 
         try
         {
+            // Query Store must keep every query: the default since SQL Server 2019 (AUTO) ignores cheap ones.
             // LocalDB and Express create databases with AUTO_CLOSE ON: every unpooled connection would restart the database.
             await ExecAsync("master", $"CREATE DATABASE [{Database}]; ALTER DATABASE [{Database}] SET AUTO_CLOSE OFF;").ConfigureAwait(false);
             await ExecAsync(Database, $"""
-                ALTER DATABASE [{Database}] SET QUERY_STORE = ON (OPERATION_MODE = READ_WRITE, INTERVAL_LENGTH_MINUTES = 1);
+                ALTER DATABASE [{Database}] SET QUERY_STORE = ON (OPERATION_MODE = READ_WRITE, INTERVAL_LENGTH_MINUTES = 1, QUERY_CAPTURE_MODE = ALL);
                 CREATE TABLE dbo.Orders (Id int IDENTITY PRIMARY KEY, CustomerId int NOT NULL, Note nvarchar(200) NULL, Total money NOT NULL);
                 CREATE INDEX IX_Orders_Customer ON dbo.Orders (CustomerId DESC) INCLUDE (Total);
                 CREATE TABLE dbo.AuditHeap (Id int NOT NULL, Payload varchar(4000) NULL);

@@ -350,5 +350,5 @@ public class SqlCliTests
 
     [Fact]
     public void Install_GivesTheServiceItsOwnSid() =>
-        SystemCommands.ServiceSidUnrestricted().Arguments.Should().Equal("sidtype", "SysLenseAgent", "unrestricted");
+        SystemCommands.ServiceSidUnrestricted(ServiceDefinition.Agent).Arguments.Should().Equal("sidtype", "SysLenseAgent", "unrestricted");
 }
